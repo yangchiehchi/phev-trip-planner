@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0f6b53">
-    <meta name="description" content="Three quick questions to find out if charging or gas is cheaper for your car.">
+    <meta name="description" content="Find out if charging or gas is cheaper for your car, and keep a map of your drives.">
     <title>EV vs Gas Calculator</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -19,8 +19,14 @@
       </a>
       <a class="header-button" href="#/backup" id="backupLink">Import / export</a>
     </header>
+    <nav class="tabs" aria-label="Main">
+      <a href="#/car" data-tab="costs">Costs</a>
+      <a href="#/track" data-tab="track">Track <i class="live" id="liveDot" role="img" aria-label="recording" hidden></i></a>
+      <a href="#/drives" data-tab="drives">Results</a>
+    </nav>
     <main id="app"></main>
     <noscript>This calculator needs JavaScript to run.</noscript>
+    <script src="drives.js" defer></script>
     <script src="app.js?v=2" defer></script>
   </body>
 </html>

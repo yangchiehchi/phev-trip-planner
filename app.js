@@ -151,8 +151,9 @@
       saved: new Date().toISOString(),
       cars: list(GARAGE_KEY),
       chargers: list(CHARGERS_KEY),
-      gas_price: read(GAS_PRICE_KEY)
-    }, null, 2);
+      gas_price: read(GAS_PRICE_KEY),
+      drives: Drives.list()
+    });
   }
 
   // Takes only the known fields, so a damaged or edited file can't add anything odd.
@@ -183,14 +184,23 @@
       billing_mode: item?.billing_mode,
       rate: item?.rate
     })).filter(isCharger);
-    if (!cars.length && !chargers.length) {
-      return { error: "There are no usable cars or chargers in that file." };
+    // Files exported before drives existed don't have this list.
+    const savedDrives = Array.isArray(data.drives) ? data.drives : [];
+    const drives = savedDrives.map((item) => ({
+      id: typeof item?.id === "string" && /^[a-z0-9]{8,40}$/.test(item.id) ? item.id : newId(),
+      started: item?.started,
+      ended: item?.ended,
+      points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null
+    })).filter(Drives.isDrive);
+    if (!cars.length && !chargers.length && !drives.length) {
+      return { error: "There are no usable cars, chargers or drives in that file." };
     }
     return {
       cars,
       chargers,
+      drives,
       gasPrice: isPositive(data.gas_price) ? data.gas_price : null,
-      skipped: data.cars.length + data.chargers.length - cars.length - chargers.length,
+      skipped: data.cars.length + data.chargers.length + savedDrives.length - cars.length - chargers.length - drives.length,
       saved: new Date(data.saved)
     };
   }
@@ -289,9 +299,14 @@
 
   const app = document.getElementById("app");
   const backupLink = document.getElementById("backupLink");
+  const tabs = document.querySelectorAll(".tabs a");
+  const liveDot = document.getElementById("liveDot");
+  let map = null; // the map on screen, if any
+  let updateTrack = null; // refreshes the numbers while recording
+  let ticking = 0;
   // Nothing is picked until the person picks it, on every visit.
   const answers = { carId: null, chargerId: null, gasPrice: null };
-  let notice = ""; // shown once, on the car question
+  let notice = ""; // shown once, on the next screen that has a place for it
   let cameFrom = "car"; // where Back goes from the import and export page
 
   function h(tag, props = {}, ...children) {
@@ -447,12 +462,20 @@
   }
 
   const count = (items, word) => `${items.length} ${word}${items.length === 1 ? "" : "s"}`;
-  const contents = (cars, chargers) => `${count(cars, "car")} and ${count(chargers, "charger")}`;
+  function contents(cars, chargers, drives = []) {
+    const parts = [count(cars, "car"), count(chargers, "charger")];
+    if (drives.length) {
+      parts.push(count(drives, "drive"));
+    }
+    return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  }
 
   function backupScreen() {
     const cars = list(GARAGE_KEY);
     const chargers = list(CHARGERS_KEY);
-    const nothing = !cars.length && !chargers.length;
+    const drives = Drives.list();
+    const noSetup = !cars.length && !chargers.length;
+    const nothing = noSetup && !drives.length;
     const outcome = h("div", { role: "status" });
 
     const saveFile = () => {
@@ -474,7 +497,7 @@
       }
       let backup;
       try {
-        backup = file.size > 1000000
+        backup = file.size > 50000000
           ? { error: "That file is too big to be from this calculator." }
           : readBackup(await file.text());
       } catch (_error) {
@@ -491,9 +514,10 @@
         ? ""
         : ` from ${backup.saved.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}`;
       return h("div", { class: "notice" },
-        h("p", {}, `This file${when} has ${contents(backup.cars, backup.chargers)}.`),
+        h("p", {}, `This file${when} has ${contents(backup.cars, backup.chargers, backup.drives)}.`),
         backup.skipped ? h("p", {}, `${backup.skipped} damaged ${backup.skipped === 1 ? "entry" : "entries"} will be left out.`) : null,
-        nothing ? null : h("p", {}, `It will replace the ${contents(cars, chargers)} saved here now.`),
+        noSetup || !hasSetup(backup) ? null : h("p", {}, `It will replace the ${contents(cars, chargers)} saved here now.`),
+        backup.drives.length && drives.length ? h("p", {}, "Its drives will be added to the ones already here.") : null,
         h("div", { class: "actions" },
           h("button", { type: "button", onclick: () => restore(backup) }, "Import"),
           h("button", { type: "button", class: "quiet", onclick: () => outcome.replaceChildren() }, "Cancel")));
@@ -506,11 +530,12 @@
         h("h2", {}, "Export"),
         h("p", {}, nothing
           ? "There’s nothing to export yet."
-          : `Save your ${contents(cars, chargers)} to a file. Keep it somewhere safe, or open it on another device.`),
+          : `Save your ${contents(cars, chargers, drives)} to a file. Keep it somewhere safe, or open it on another device.`),
+        drives.length ? h("p", {}, "The file shows everywhere you recorded driving, so be careful who you share it with.") : null,
         h("button", { type: "button", disabled: nothing, onclick: saveFile }, "Export to a file")),
       h("section", { class: "block" },
         h("h2", {}, "Import"),
-        h("p", {}, "Lost your cars, or moved to a new device? Open a file you exported to get them back."),
+        h("p", {}, "Lost your data, or moved to a new device? Open a file you exported to get it back."),
         h("label", { class: "file" },
           h("input", { type: "file", id: "backupFile", accept: ".json,application/json", onchange: openFile }),
           "Import from a file"),
@@ -518,15 +543,24 @@
     ];
   }
 
-  function restore(backup) {
-    const kept = [
+  const hasSetup = (backup) => backup.cars.length > 0 || backup.chargers.length > 0;
+
+  async function restore(backup) {
+    const kept = !hasSetup(backup) || [
       write(GARAGE_KEY, backup.cars),
       write(CHARGERS_KEY, backup.chargers),
       backup.gasPrice === null || write(GAS_PRICE_KEY, backup.gasPrice)
     ].every(Boolean);
-    damaged = false;
-    notice = `Imported ${contents(backup.cars, backup.chargers)}.` +
-      (kept ? "" : " Your browser isn’t letting this page save, so they’ll be gone when you close it.");
+    let drivesKept = true;
+    try {
+      await Drives.add(backup.drives);
+    } catch (_error) {
+      drivesKept = false;
+    }
+    damaged = damaged && !hasSetup(backup);
+    notice = `Imported ${contents(backup.cars, backup.chargers, drivesKept ? backup.drives : [])}.` +
+      (kept ? "" : " Your browser isn’t letting this page save, so they’ll be gone when you close it.") +
+      (drivesKept ? "" : " Your browser couldn’t save the drives.");
     startOver();
   }
 
@@ -704,6 +738,249 @@
     ];
   }
 
+  // ---------------------------------------------------------------- Drives
+
+  const distanceText = (m) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
+  const driveTime = (drive) => drive.ended - drive.started < 60000
+    ? "under 1 min"
+    : timeText((drive.ended - drive.started) / 3600000);
+
+  function driveDate(drive) {
+    const date = new Date(drive.started);
+    const year = date.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+    return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
+  }
+
+  function clockText(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const two = (n) => String(n).padStart(2, "0");
+    return `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+  }
+
+  const TRACK_PROBLEMS = {
+    denied: "Location is turned off for this page. Allow it in your browser’s site settings, then press Start again.",
+    insecure: "Browsers only share your location with secure (https) pages. Open the published page instead.",
+    unsupported: "This browser can’t share your location.",
+    elsewhere: "A drive is already being recorded in another tab."
+  };
+
+  function signalText({ status, accuracy }) {
+    if (status === "good") {
+      return "GPS is working.";
+    }
+    if (status === "weak") {
+      return accuracy > 500
+        ? `Your location is only known to about ${distanceText(accuracy)}, too rough to record. Use a phone, and allow precise location.`
+        : "The GPS signal is weak. Waiting for a better one.";
+    }
+    return "Looking for GPS…";
+  }
+
+  async function stopDrive() {
+    const drive = await Drives.stop();
+    const { state, problem } = Drives.status();
+    if (drive) {
+      notice = "Drive saved.";
+      go(`drives/${drive.id}`);
+    } else {
+      if (state === "idle" && !problem) {
+        notice = "Nothing was saved, because no movement was picked up.";
+      }
+      render();
+    }
+  }
+
+  function trackScreen() {
+    const { state, problem, started, travelled, current } = Drives.status();
+    const warning = problem ? h("p", { class: "notice warning", role: "alert" }, TRACK_PROBLEMS[problem]) : null;
+    const begin = (label, name = "round") => h("button", { type: "button", class: name, onclick: () => { Drives.start(); } }, label);
+
+    if (state === "interrupted") {
+      const until = new Date(started + current.points.at(-1)[2] * 1000)
+        .toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      return [
+        title("Your last drive was cut off"),
+        warning,
+        h("p", {}, `The page closed while it was recording. It has ${distanceText(Drives.distance(current))}, up to ${until}.`),
+        h("div", { class: "actions" },
+          h("button", { type: "button", onclick: stopDrive }, "Save it"),
+          begin("Keep recording", "quiet"))
+      ];
+    }
+    if (state === "unsaved") {
+      return [
+        title("This drive isn’t saved yet"),
+        h("p", { class: "notice warning", role: "alert" }, "Your browser couldn’t save it. Keep this page open, free up some space, then try again."),
+        h("button", { type: "button", onclick: stopDrive }, "Try again")
+      ];
+    }
+    if (state === "recording") {
+      const far = h("strong", {}, distanceText(travelled));
+      const time = h("strong", {}, clockText(Date.now() - started));
+      const signal = h("p", { class: "signal", role: "status" }, signalText(Drives.status().signal));
+      updateTrack = () => {
+        const now = Drives.status();
+        far.textContent = distanceText(now.travelled);
+        time.textContent = clockText(Date.now() - started);
+        const text = signalText(now.signal);
+        if (signal.textContent !== text) {
+          signal.textContent = text;
+        }
+      };
+      ticking = setInterval(() => updateTrack(), 1000);
+      return [
+        title("Recording your drive"),
+        h("div", { class: "readout" },
+          h("div", {}, h("span", {}, "Distance"), far),
+          h("div", {}, h("span", {}, "Time"), time)),
+        h("button", { type: "button", class: "round stop", onclick: stopDrive }, "Stop"),
+        signal,
+        h("p", { class: "hint" }, "Keep this page open with the screen on.")
+      ];
+    }
+    return [
+      title("Track a drive"),
+      warning,
+      notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+      begin("Start"),
+      h("p", { class: "hint" }, "Keep this page open with the screen on until you press Stop. Phones pause GPS when you lock them or switch apps."),
+      h("p", { class: "hint" }, "Your drives are saved only in this browser.")
+    ];
+  }
+
+  function drivesScreen(id) {
+    const drives = Drives.list();
+    if (id) {
+      const drive = Drives.find(id);
+      if (!drive) {
+        return null;
+      }
+      const metres = Drives.distance(drive);
+      const hours = (drive.ended - drive.started) / 3600000;
+      const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
+      return [
+        h("a", { class: "back", href: "#/drives" }, "All drives"),
+        title(driveDate(drive)),
+        notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+        routeMap([drive], `Map of your drive on ${driveDate(drive)}`),
+        h("dl", { class: "facts" },
+          fact("Distance", distanceText(metres)),
+          fact("Time", driveTime(drive)),
+          hours > 0 ? fact("Average speed", `${Math.round(metres / 1000 / hours)} km/h`) : null),
+        drive.points.some((point) => point[3])
+          ? h("p", { class: "hint" }, "GPS was lost along the dashed part, so it’s drawn and measured as a straight line.")
+          : null,
+        h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
+          if (!confirm("Delete this drive?")) {
+            return;
+          }
+          try {
+            await Drives.remove(drive.id);
+            go("drives");
+          } catch (_error) {
+            alert("Your browser couldn’t delete it. Please try again.");
+          }
+        } }, "Delete this drive")
+      ];
+    }
+    if (!drives.length) {
+      return [
+        title("Your drives"),
+        h("p", { class: "empty" }, "No drives recorded yet."),
+        h("a", { class: "add", href: "#/track" }, "Track a drive")
+      ];
+    }
+    return [
+      title("Your drives"),
+      routeMap(drives, "Map of all your drives"),
+      h("ul", { class: "choices" }, drives.map((drive) => h("li", { class: "choice" },
+        h("a", { class: "pick", href: `#/drives/${drive.id}` },
+          h("strong", {}, driveDate(drive)),
+          h("span", {}, `${distanceText(Drives.distance(drive))}, ${driveTime(drive)}`)))))
+    ];
+  }
+
+  // The map library is only loaded when there's a map to show.
+  let leaflet = null;
+  function loadLeaflet() {
+    leaflet ??= new Promise((resolve, reject) => {
+      const script = h("script", { src: "vendor/leaflet/leaflet.js", onload: resolve, onerror: reject });
+      const style = h("link", { rel: "stylesheet", href: "vendor/leaflet/leaflet.css" });
+      const styled = new Promise((done) => {
+        style.addEventListener("load", done);
+        style.addEventListener("error", done);
+      });
+      document.head.prepend(style); // before styles.css, so ours wins
+      styled.then(() => document.head.append(script));
+    }).catch((error) => {
+      leaflet = null;
+      throw error;
+    });
+    return leaflet;
+  }
+
+  function routeMap(drives, label) {
+    const box = h("div", { class: "map", role: "region", "aria-label": label });
+    const message = h("p", { class: "hint", role: "status" });
+    loadLeaflet().then(() => {
+      if (!box.isConnected) {
+        return; // moved to another screen before the map was ready
+      }
+      const L = window.L;
+      map = L.map(box);
+      map.attributionControl.setPrefix("<a href=\"https://leafletjs.com\" target=\"_blank\" rel=\"noopener\">Leaflet</a>");
+      let anyTile = false;
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "© <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">OpenStreetMap</a> contributors"
+      }).on("tileload", () => {
+        anyTile = true;
+        message.textContent = "";
+      }).on("tileerror", () => {
+        if (!anyTile) {
+          message.textContent = "The map background couldn’t load, so only your route is shown.";
+        }
+      }).addTo(map);
+
+      const routes = L.featureGroup();
+      for (const drive of drives) {
+        drawRoute(L, drive, drives.length === 1).addTo(routes);
+      }
+      map.fitBounds(routes.getBounds(), { padding: [28, 28], maxZoom: 17 });
+      routes.addTo(map);
+    }).catch(() => {
+      message.textContent = "The map couldn’t load. Check your connection and refresh.";
+    });
+    return h("div", { class: "map-block" }, box, message);
+  }
+
+  function drawRoute(L, drive, alone) {
+    const group = L.featureGroup();
+    const pieces = [[]];
+    const gaps = [];
+    drive.points.forEach((point, i) => {
+      const spot = [point[0], point[1]];
+      if (point[3] && i) {
+        gaps.push([pieces.at(-1).at(-1), spot]);
+        pieces.push([]);
+      }
+      pieces.at(-1).push(spot);
+    });
+    const line = (spots, style) => L.polyline(spots, { interactive: !alone, ...style })
+      .on("click", () => go(`drives/${drive.id}`)).addTo(group);
+    line(pieces, { color: "#ffffff", weight: 9, opacity: 0.9 });
+    line(pieces, { color: "#0f6b53", weight: 5, opacity: 1 });
+    line(gaps, { color: "#0f6b53", weight: 4, dashArray: "2 9" });
+    if (alone) {
+      const dot = (point, name, fill) => L.circleMarker([point[0], point[1]], {
+        radius: 8, color: "#16211c", weight: 3, fillColor: fill, fillOpacity: 1
+      }).bindTooltip(name, { permanent: true, direction: "top", offset: [0, -8] }).addTo(group);
+      dot(drive.points[0], "Start", "#ffffff");
+      dot(drive.points.at(-1), "Stop", "#f0c040");
+    }
+    return group;
+  }
+
   function startOver() {
     Object.assign(answers, { carId: null, chargerId: null, gasPrice: null });
     if (location.hash === "#/car") {
@@ -729,12 +1006,39 @@
     if (area === "backup") {
       return backupScreen();
     }
+    if (area === "track") {
+      return trackScreen();
+    }
+    if (area === "drives") {
+      return drivesScreen(action);
+    }
     return area === "result" ? resultScreen() : null;
   }
 
+  function markTab(path) {
+    const area = path.split("/")[0];
+    const tab = ["track", "drives", "backup"].includes(area) ? area : "costs";
+    for (const link of tabs) {
+      if (link.dataset.tab === tab) {
+        link.setAttribute("aria-current", "page");
+      } else {
+        link.removeAttribute("aria-current");
+      }
+      if (tab === "costs" && link.dataset.tab === "costs") {
+        link.href = `#/${path || "car"}`; // the tab brings you back to this question
+      }
+    }
+    liveDot.hidden = Drives.status().state !== "recording";
+  }
+
   function render() {
+    clearInterval(ticking);
+    updateTrack = null;
+    map?.remove();
+    map = null;
     const path = location.hash.replace(/^#\//, "");
     const screen = screenFor(path);
+    markTab(screen ? path : "car");
     if (path === "backup") {
       backupLink.setAttribute("aria-current", "page");
     } else {
@@ -751,7 +1055,18 @@
     window.scrollTo(0, 0);
     app.querySelector("h1").focus({ preventScroll: true });
     notice = "";
+    Drives.clearProblem();
   }
+
+  Drives.listen((what) => {
+    if (what === "progress") {
+      updateTrack?.();
+    } else if (location.hash === "#/track") {
+      render();
+    } else {
+      liveDot.hidden = Drives.status().state !== "recording";
+    }
+  });
 
   document.getElementById("homeLink").addEventListener("click", (event) => {
     event.preventDefault();
@@ -759,9 +1074,12 @@
   });
   window.addEventListener("hashchange", render);
 
-  loadDefaults().then(() => {
+  Promise.all([loadDefaults(), Drives.load().catch(() => {})]).then(() => {
     setAsideDamaged();
     seed();
+    if (Drives.status().state === "interrupted") {
+      history.replaceState(null, "", "#/track");
+    }
     render();
   });
 

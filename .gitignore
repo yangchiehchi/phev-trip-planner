@@ -2,3 +2,6 @@
 
 # personal saved settings - this repo is public
 ev_gas_configs/
+
+# exported data, which includes where you drove
+charge-or-gas-backup*.json

@@ -72,6 +72,31 @@ main {
   .header-button { padding-inline: 0.65rem; font-size: 0.9rem; }
 }
 
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: min(32rem, 100% - 2.5rem);
+  margin-inline: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.9rem;
+  border-bottom: 4px solid transparent;
+  color: var(--muted);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.tabs a:hover { color: var(--text); }
+.tabs a[aria-current] { color: var(--text); border-bottom-color: var(--lane); }
+.live { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--error); }
+.live[hidden] { display: none; }
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -83,7 +108,7 @@ main {
 
 .brand img { display: block; border-radius: 7px; }
 
-main { padding: 1.25rem 0 4rem; }
+main { padding: 1.75rem 0 4rem; }
 
 h1 {
   margin: 0 0 1.75rem;
@@ -171,6 +196,37 @@ a { color: var(--link); }
 .notice.warning { border-color: var(--error); }
 .notice p { margin: 0 0 0.4rem; }
 .notice .actions { margin-top: 1rem; }
+
+/* Track a drive */
+.round {
+  display: block;
+  width: 11rem;
+  height: 11rem;
+  margin: 2.5rem auto;
+  border-radius: 50%;
+  font-size: 1.9rem;
+  box-shadow: inset 0 0 0 6px var(--sign), inset 0 0 0 10px #ffffff;
+}
+
+.round:hover { box-shadow: inset 0 0 0 6px var(--sign-hover), inset 0 0 0 10px #ffffff; }
+.round.stop, .round.stop:hover { background: #a82c20; box-shadow: inset 0 0 0 6px #a82c20, inset 0 0 0 10px #ffffff; }
+
+.readout { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; text-align: center; }
+.readout span { display: block; color: var(--muted); }
+.readout strong { font-size: 2.1rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.signal { margin: 0 0 0.5rem; text-align: center; font-weight: 600; }
+.hint { margin: 0 0 0.6rem; color: var(--muted); }
+.hint:empty { display: none; }
+.round ~ .hint { text-align: center; text-wrap: balance; }
+
+/* Recorded drives */
+.map-block { margin-bottom: 1.5rem; }
+.map-block .hint { margin-top: 0.6rem; }
+.map { height: min(24rem, 60vh); border: 2px solid var(--line); border-radius: 12px; background: var(--surface); isolation: isolate; }
+a.pick { text-decoration: none; }
+.facts { margin-bottom: 1rem; border-top: 1px solid var(--line); }
+.facts div { border-bottom: 1px solid var(--line); padding: 0.75rem 0; }
+.facts dd { font-weight: 600; }
 
 /* Import and export */
 .block { margin-bottom: 2.5rem; }
