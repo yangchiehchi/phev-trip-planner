@@ -540,7 +540,8 @@
         h("p", {}, nothing
           ? "There’s nothing to export yet."
           : `Save your ${contents(cars, chargers, drives)} to a file. Keep it somewhere safe, or open it on another device.`),
-        drives.length ? h("p", {}, "The file shows everywhere you recorded driving, so be careful who you share it with.") : null,
+        drives.length ? h("p", {}, "The file shows everywhere you recorded driving, so be careful who you share it with.")
+          : h("p", {}, "Drives you record will be included too, with their routes and costs."),
         h("button", { type: "button", disabled: nothing, onclick: saveFile }, "Export to a file")),
       h("section", { class: "block" },
         h("h2", {}, "Import"),
