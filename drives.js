@@ -14,6 +14,8 @@ window.Drives = (function () {
   // A drive is { id, started, ended, points }. Times are in ms, and ended is null
   // while recording. Each point is [latitude, longitude, seconds since the start],
   // with a fourth value of 1 if the route before it is missing.
+  // A fourth value of 2 means that stretch was on a ferry (quotes only).
+  // A quote is kept the same way, with quote: { from, to, fromName, toName }.
   // It can also have a trip: what the cost estimate needs, as it was that day, so
   // editing a car or charger later doesn't change old drives.
 
@@ -88,7 +90,7 @@ window.Drives = (function () {
 
   // The route cut into stretches of one kind: { power, gap, spots }. Power is
   // "electric" until the battery would run out, then "gas", or "unknown" if the
-  // drive has no estimate. Gap is true where GPS was lost.
+  // drive has no estimate, and "ferry" for ferries. Gap is true where GPS was lost.
   function stretches(drive) {
     const estimate = cost(drive);
     const limit = estimate ? estimate.electricKm * 1000 : 0;
@@ -106,6 +108,10 @@ window.Drives = (function () {
       const from = drive.points[i - 1].slice(0, 2);
       const to = drive.points[i].slice(0, 2);
       const gap = drive.points[i][3] === 1;
+      if (drive.points[i][3] === 2) {
+        add("ferry", false, from, to);
+        continue;
+      }
       const length = metres(from, to);
       const left = limit - travelledSoFar;
       travelledSoFar += length;
@@ -148,6 +154,11 @@ window.Drives = (function () {
     state = "interrupted";
   }
 
+  function isQuote(record) {
+    return isDrive(record) && Boolean(record.quote) &&
+      ["from", "to", "fromName", "toName"].every((key) => typeof record.quote[key] === "string");
+  }
+
   async function remove(id) {
     await erase(id);
     finished = finished.filter((drive) => drive.id !== id);
@@ -172,8 +183,10 @@ window.Drives = (function () {
     return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(x)));
   }
 
-  const distance = (drive) =>
-    drive.points.reduce((sum, point, i) => i ? sum + metres(drive.points[i - 1], point) : 0, 0);
+  const measure = (drive, onFerry) => drive.points.reduce((sum, point, i) =>
+    i && (point[3] === 2) === onFerry ? sum + metres(drive.points[i - 1], point) : sum, 0);
+  const distance = (drive) => measure(drive, false); // driving only
+  const ferryDistance = (drive) => measure(drive, true);
 
   // ---------------------------------------------------------------- Recording
 
@@ -392,8 +405,9 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, isDrive, isTrip, distance, cost, stretches,
-    list: () => finished,
+    load, remove, add, start, stop, setTrip, isDrive, isQuote, isTrip, distance, ferryDistance, cost, stretches,
+    list: () => finished.filter((drive) => !drive.quote),
+    quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,
     status: () => ({ state, problem, signal, started: current?.started ?? null, travelled, current }),
     clearProblem: () => { problem = ""; },

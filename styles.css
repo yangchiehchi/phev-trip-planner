@@ -74,7 +74,7 @@ main {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   width: min(32rem, 100% - 2.5rem);
   margin-inline: auto;
   border-bottom: 1px solid var(--line);
@@ -219,6 +219,11 @@ a { color: var(--link); }
 .hint:empty { display: none; }
 .round ~ .hint { text-align: center; text-wrap: balance; }
 
+/* Results: drives or quotes */
+.switch { display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem; margin-bottom: 1.75rem; padding: 0.25rem; border: 1px solid var(--line); border-radius: 12px; }
+.switch a { padding: 0.5rem; border-radius: 9px; color: var(--muted); font-weight: 650; text-align: center; text-decoration: none; }
+.switch a[aria-current] { color: #ffffff; background: var(--sign); }
+
 /* Recorded drives */
 .map-block { margin-bottom: 1.5rem; }
 .map-block .hint { margin-top: 0.6rem; }
@@ -231,6 +236,12 @@ a.pick { text-decoration: none; }
 .facts div { border-bottom: 1px solid var(--line); padding: 0.75rem 0; }
 .facts dd { font-weight: 600; }
 
+.place { margin: 0 0 1rem; }
+.place dt { font-size: 0.9rem; }
+.place dd { text-align: left; overflow-wrap: anywhere; }
+.place div { display: block; padding: 0.35rem 0; }
+.sign.quote p + p { margin-top: 0.3rem; font-size: 1rem; }
+.map-block.after-sign { margin-top: 1.75rem; }
 .cost { margin: 2rem 0 1.5rem; }
 .cost h2 { margin: 0; color: var(--muted); font-weight: 400; }
 .cost .total { margin: 0 0 0.8rem; font-size: 2.3rem; font-weight: 750; line-height: 1.2; font-variant-numeric: tabular-nums; }

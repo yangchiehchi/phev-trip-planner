@@ -153,7 +153,8 @@
       cars: list(GARAGE_KEY),
       chargers: list(CHARGERS_KEY),
       gas_price: read(GAS_PRICE_KEY),
-      drives: Drives.list()
+      drives: Drives.list(),
+      quotes: Drives.quotes()
     });
   }
 
@@ -191,22 +192,36 @@
     })).filter(isCharger);
     // Files exported before drives existed don't have this list.
     const savedDrives = Array.isArray(data.drives) ? data.drives : [];
-    const drives = savedDrives.map((item) => ({
+    const savedQuotes = Array.isArray(data.quotes) ? data.quotes : [];
+    const copyDrive = (item) => ({
       id: typeof item?.id === "string" && /^[a-z0-9]{8,40}$/.test(item.id) ? item.id : newId(),
       started: item?.started,
       ended: item?.ended,
       points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null,
       trip: Drives.isTrip(item?.trip) ? copyTrip(item.trip) : null
-    })).filter(Drives.isDrive);
-    if (!cars.length && !chargers.length && !drives.length) {
-      return { error: "There are no usable cars, chargers or drives in that file." };
+    });
+    const copyText = (value) => typeof value === "string" ? value.slice(0, 300) : null;
+    const drives = savedDrives.map(copyDrive).filter(Drives.isDrive);
+    const quotes = savedQuotes.map((item) => ({
+      ...copyDrive(item),
+      quote: {
+        from: copyText(item?.quote?.from),
+        to: copyText(item?.quote?.to),
+        fromName: copyText(item?.quote?.fromName),
+        toName: copyText(item?.quote?.toName)
+      }
+    })).filter((item) => Drives.isQuote(item) && item.trip);
+    if (!cars.length && !chargers.length && !drives.length && !quotes.length) {
+      return { error: "There are no usable cars, chargers, drives or quotes in that file." };
     }
     return {
       cars,
       chargers,
       drives,
+      quotes,
       gasPrice: isPositive(data.gas_price) ? data.gas_price : null,
-      skipped: data.cars.length + data.chargers.length + savedDrives.length - cars.length - chargers.length - drives.length,
+      skipped: data.cars.length + data.chargers.length + savedDrives.length + savedQuotes.length -
+        cars.length - chargers.length - drives.length - quotes.length,
       saved: new Date(data.saved)
     };
   }
@@ -380,12 +395,12 @@
       h("p", { class: "error", id: `${key}-error` }));
   }
 
-  function textField({ key, label, hint, value }) {
+  function textField({ key, label, hint, value, longest = "40" }) {
     return h("div", { class: "field" },
       h("label", { for: key }, label),
       hint ? h("small", { id: `${key}-hint` }, hint) : null,
       h("div", { class: "entry" },
-        h("input", { id: key, name: key, autocomplete: "off", maxlength: "40", value: value ?? "", "aria-describedby": `${key}-error` })),
+        h("input", { id: key, name: key, autocomplete: "off", maxlength: longest, value: value ?? "", "aria-describedby": `${key}-error` })),
       h("p", { class: "error", id: `${key}-error` }));
   }
 
@@ -397,6 +412,8 @@
     let error = "";
     if (kind === "text") {
       error = text ? "" : "Give it a name";
+    } else if (kind === "address") {
+      error = text ? "" : "Enter an address or place";
     } else {
       value = text ? Number(text.replace(",", ".").replace(/^\$/, "").replace(/\s*%$/, "")) : NaN;
       if (kind === "percent") {
@@ -471,10 +488,13 @@
   }
 
   const count = (items, word) => `${items.length} ${word}${items.length === 1 ? "" : "s"}`;
-  function contents(cars, chargers, drives = []) {
+  function contents(cars, chargers, drives = [], quotes = []) {
     const parts = [count(cars, "car"), count(chargers, "charger")];
     if (drives.length) {
       parts.push(count(drives, "drive"));
+    }
+    if (quotes.length) {
+      parts.push(count(quotes, "quote"));
     }
     return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   }
@@ -483,8 +503,10 @@
     const cars = list(GARAGE_KEY);
     const chargers = list(CHARGERS_KEY);
     const drives = Drives.list();
+    const quotes = Drives.quotes();
     const noSetup = !cars.length && !chargers.length;
-    const nothing = noSetup && !drives.length;
+    const noPlaces = !drives.length && !quotes.length;
+    const nothing = noSetup && noPlaces;
     const outcome = h("div", { role: "status" });
 
     const saveFile = () => {
@@ -523,10 +545,12 @@
         ? ""
         : ` from ${backup.saved.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}`;
       return h("div", { class: "notice" },
-        h("p", {}, `This file${when} has ${contents(backup.cars, backup.chargers, backup.drives)}.`),
+        h("p", {}, `This file${when} has ${contents(backup.cars, backup.chargers, backup.drives, backup.quotes)}.`),
         backup.skipped ? h("p", {}, `${backup.skipped} damaged ${backup.skipped === 1 ? "entry" : "entries"} will be left out.`) : null,
         noSetup || !hasSetup(backup) ? null : h("p", {}, `It will replace the ${contents(cars, chargers)} saved here now.`),
-        backup.drives.length && drives.length ? h("p", {}, "Its drives will be added to the ones already here.") : null,
+        (backup.drives.length || backup.quotes.length) && !noPlaces
+          ? h("p", {}, "Its drives and quotes will be added to the ones already here.")
+          : null,
         h("div", { class: "actions" },
           h("button", { type: "button", onclick: () => restore(backup) }, "Import"),
           h("button", { type: "button", class: "quiet", onclick: () => outcome.replaceChildren() }, "Cancel")));
@@ -539,9 +563,10 @@
         h("h2", {}, "Export"),
         h("p", {}, nothing
           ? "There’s nothing to export yet."
-          : `Save your ${contents(cars, chargers, drives)} to a file. Keep it somewhere safe, or open it on another device.`),
-        drives.length ? h("p", {}, "The file shows everywhere you recorded driving, so be careful who you share it with.")
-          : h("p", {}, "Drives you record will be included too, with their routes and costs."),
+          : `Save your ${contents(cars, chargers, drives, quotes)} to a file. Keep it somewhere safe, or open it on another device.`),
+        h("p", {}, noPlaces
+          ? "Drives you record and quotes you get will be included too, with their routes and costs."
+          : "The file shows everywhere you recorded driving and the addresses in your quotes, so be careful who you share it with."),
         h("button", { type: "button", disabled: nothing, onclick: saveFile }, "Export to a file")),
       h("section", { class: "block" },
         h("h2", {}, "Import"),
@@ -563,14 +588,14 @@
     ].every(Boolean);
     let drivesKept = true;
     try {
-      await Drives.add(backup.drives);
+      await Drives.add([...backup.drives, ...backup.quotes]);
     } catch (_error) {
       drivesKept = false;
     }
     damaged = damaged && !hasSetup(backup);
-    notice = `Imported ${contents(backup.cars, backup.chargers, drivesKept ? backup.drives : [])}.` +
+    notice = `Imported ${contents(backup.cars, backup.chargers, ...(drivesKept ? [backup.drives, backup.quotes] : []))}.` +
       (kept ? "" : " Your browser isn’t letting this page save, so they’ll be gone when you close it.") +
-      (drivesKept ? "" : " Your browser couldn’t save the drives.");
+      (drivesKept ? "" : " Your browser couldn’t save the drives and quotes.");
     startOver();
   }
 
@@ -722,7 +747,6 @@
     const recap = (label, value, path) => h("li", {},
       h("span", {}, label), h("strong", {}, value),
       h("a", { href: `#/${path}`, "aria-label": `Change ${label.toLowerCase()}` }, "Change"));
-    const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
 
     return [
       h("div", { class: `sign ${winner}` }, title(headline), h("p", {}, reason)),
@@ -868,7 +892,7 @@
   const findDrive = (id) => Drives.find(id) || examples().find((drive) => drive.id === id) || null;
 
   // Asked before each drive, and again if you correct a drive afterwards.
-  function tripForm({ trip, battery, submit, onsave, remember = true }) {
+  function tripForm({ trip, battery, submit, onsave, remember = true, places = [] }) {
     const cars = list(GARAGE_KEY);
     const chargers = list(CHARGERS_KEY);
     const used = read(TRIP_KEY) || {};
@@ -887,12 +911,12 @@
     const summary = h("p", { class: "hint" });
     const form = h("form", { novalidate: true, oninput: summarise, onsubmit: async (event) => {
       event.preventDefault();
-      const values = readForm(form, [["battery", "percent"], ["gas_price", "number"]]);
+      const values = readForm(form, [...places.map(({ key }) => [key, "address"]), ["battery", "percent"], ["gas_price", "number"]]);
       if (!values) {
-        if (form.elements.battery.getAttribute("aria-invalid") !== "true") {
+        if (form.elements.gas_price.getAttribute("aria-invalid") === "true") {
           more.open = true;
-          form.elements.gas_price.focus();
         }
+        form.querySelector("[aria-invalid=\"true\"]").focus();
         return;
       }
       const chosenCar = cars.find((item) => item.id === form.elements.trip_car.value);
@@ -903,6 +927,8 @@
       if (!trip) {
         write(GAS_PRICE_KEY, values.gas_price);
       }
+      const button = form.querySelector("button[type=submit]");
+      button.disabled = true; // until it's done, so it can't be sent twice
       await onsave({
         car: chosenCar.name,
         charger: chosenCharger.name,
@@ -912,7 +938,8 @@
         fuel_economy_l100: chosenCar.fuel_economy_l100,
         kwh_price: compare(chosenCar, chosenCharger, values.gas_price).chargeCost / chosenCar.battery_kwh,
         gas_price: values.gas_price
-      });
+      }, values);
+      button.disabled = false;
     } });
     // Opened the first time, so nobody gets a charger they didn't choose.
     const more = h("details", { open: !trip && !used.chargerId },
@@ -922,7 +949,7 @@
       numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", value: plain(gasPrice) }));
     const level = numberField({ key: "battery", label: "Battery at the start", unit: "%", value: battery ?? "" });
     level.classList.add("big");
-    form.append(level, summary, more, h("div", { class: "actions" }, h("button", { type: "submit" }, submit)));
+    form.append(...places.map((field) => textField({ ...field, longest: "200" })), level, summary, more, h("div", { class: "actions" }, h("button", { type: "submit" }, submit)));
 
     function summarise() {
       const name = (key) => form.elements[key].selectedOptions[0].textContent;
@@ -965,19 +992,20 @@
       return null;
     }
     const trip = Drives.isTrip(drive.trip) ? drive.trip : null;
+    const page = `${drive.quote ? "quotes" : "drives"}/${id}`;
     return [
-      backLink(`drives/${id}`),
-      title("What did this drive cost?"),
+      backLink(page),
+      title(drive.quote ? "Change this quote" : "What did this drive cost?"),
       canEstimate()
         ? tripForm({ trip, battery: trip?.battery, submit: "Save", remember: !drive.route, onsave: async (changed) => {
           if (drive.route) {
             drive.trip = changed; // an example: only until the page closes
-            go(`drives/${id}`);
+            go(page);
             return;
           }
           try {
             await Drives.setTrip(id, changed);
-            go(`drives/${id}`);
+            go(page);
           } catch (_error) {
             alert("Your browser couldn’t save it. Please try again.");
           }
@@ -986,22 +1014,158 @@
     ];
   }
 
-  function costBlock(drive, fact) {
+  const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
+
+  function costBlock(drive) {
     const cost = Drives.cost(drive);
-    const link = `#/drives/${drive.id}/cost`;
+    const link = `#/${drive.quote ? "quotes" : "drives"}/${drive.id}/cost`;
     if (!cost) {
       return h("p", {}, h("a", { href: link }, "Estimate what this drive cost"));
     }
     const { trip } = drive;
     return h("section", { class: "cost" },
-      h("h2", {}, "Estimated cost"),
-      h("p", { class: "total" }, money(cost.total)),
+      drive.quote ? null : h("h2", {}, "Estimated cost"),
+      drive.quote ? null : h("p", { class: "total" }, money(cost.total)),
       h("dl", { class: "facts" },
         fact(`Electric, ${distanceText(cost.electricKm * 1000)}`, money(cost.electric)),
         fact(`Gas, ${distanceText(cost.gasKm * 1000)}`, money(cost.gas)),
         fact("Battery", `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`)),
       h("p", { class: "hint" }, `${trip.car}, last charged at ${trip.charger}. Gas at ${price(trip.gas_price)} per L. `,
         h("a", { href: link }, "Change")));
+  }
+
+  function deleteButton(drive) {
+    const word = drive.quote ? "quote" : "drive";
+    return h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
+      if (!confirm(`Delete this ${word}?`)) {
+        return;
+      }
+      try {
+        await Drives.remove(drive.id);
+        go(`${word}s`);
+      } catch (_error) {
+        alert("Your browser couldn’t delete it. Please try again.");
+      }
+    } }, `Delete this ${word}`);
+  }
+
+  // ---------------------------------------------------------------- Quotes
+
+  const lastQuote = { from: "", to: "", battery: "" }; // what was typed, for this visit
+
+  function quoteScreen() {
+    const status = h("p", { class: "signal", role: "status" });
+    return [
+      title("Where are you going?"),
+      canEstimate()
+        ? tripForm({
+          places: [
+            { key: "from", label: "From", hint: "An address or place, with the city", value: lastQuote.from },
+            { key: "to", label: "To", value: lastQuote.to }
+          ],
+          battery: lastQuote.battery,
+          submit: "Get a quote",
+          onsave: async (trip, { from, to, battery }) => {
+            Object.assign(lastQuote, { from, to, battery });
+            status.className = "signal";
+            status.textContent = "Working out your route…";
+            try {
+              const quote = await makeQuote(from, to, trip);
+              if (status.isConnected) { // unless they've moved to another page
+                go(`quotes/${quote.id}`);
+              }
+            } catch (error) {
+              status.className = "notice warning";
+              status.textContent = error instanceof Quote.QuoteError ? error.message : "Something went wrong. Please try again.";
+            }
+          }
+        })
+        : needsSetup(),
+      status,
+      h("p", { class: "hint" }, "The two addresses are sent to free ",
+        h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap"),
+        " and ", h("a", { href: "https://project-osrm.org/", target: "_blank", rel: "noopener" }, "OSRM"),
+        " services to find the route. For more privacy, enter a nearby street corner or landmark.")
+    ];
+  }
+
+  async function makeQuote(from, to, trip) {
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    // Reuse a place from an earlier quote rather than looking it up again.
+    const known = (text) => {
+      for (const { quote } of Drives.quotes()) {
+        if (quote.fromSpot && same(quote.from, text)) {
+          return { name: quote.fromName, spot: quote.fromSpot };
+        }
+        if (quote.toSpot && same(quote.to, text)) {
+          return { name: quote.toName, spot: quote.toSpot };
+        }
+      }
+      return null;
+    };
+    const start = known(from) || await Quote.place(from, Drives.quotes()[0]?.points[0].slice(0, 2));
+    const end = known(to) || await Quote.place(to, start.spot);
+    const { points, seconds } = await Quote.route(start.spot, end.spot);
+    const now = Date.now();
+    const record = {
+      id: newId(), started: now, ended: now + seconds * 1000, points, trip,
+      quote: { from, to, fromName: start.name, toName: end.name, fromSpot: start.spot, toSpot: end.spot }
+    };
+    try {
+      await Drives.add([record]);
+    } catch (_error) {
+      throw new Quote.QuoteError("Your browser couldn’t save the quote. Free up some space, then try again.");
+    }
+    notice = "Saved under Results, in Quotes.";
+    return record;
+  }
+
+  const resultsSwitch = (showing) => h("nav", { class: "switch", "aria-label": "Results" },
+    [["drives", "Drives"], ["quotes", "Quotes"]].map(([path, label]) =>
+      h("a", { href: `#/${path}`, "aria-current": path === showing ? "page" : null }, label)));
+
+  function quotesScreen(id) {
+    if (!id) {
+      const quotes = Drives.quotes();
+      return [
+        resultsSwitch("quotes"),
+        title("Your quotes"),
+        quotes.length
+          ? h("ul", { class: "choices" }, quotes.map((item) => h("li", { class: "choice" },
+            h("a", { class: "pick", href: `#/quotes/${item.id}` },
+              h("strong", {}, `${item.quote.from} to ${item.quote.to}`),
+              h("span", {}, `${costText(item)}, ${distanceText(Drives.distance(item))}, quoted ${driveDate(item)}`)))))
+          : h("p", { class: "empty" }, "No quotes yet."),
+        h("a", { class: "add", href: "#/quote" }, "Get a quote")
+      ];
+    }
+    const item = Drives.quotes().find((other) => other.id === id);
+    const cost = item && Drives.cost(item);
+    if (!cost) {
+      return null;
+    }
+    const ferry = Drives.ferryDistance(item);
+    const block = routeMap([item], `Map from ${item.quote.from} to ${item.quote.to}`);
+    block.classList.add("after-sign");
+    return [
+      h("a", { class: "back", href: "#/quotes" }, "All quotes"),
+      notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+      h("div", { class: `sign quote ${cost.gasKm > cost.electricKm ? "gas" : ""}` },
+        title(money(cost.total)),
+        h("p", {}, `${item.quote.from} to ${item.quote.to}`),
+        h("p", {}, `${distanceText(Drives.distance(item))}, about ${driveTime(item)} without traffic`)),
+      block,
+      ferry ? h("p", { class: "hint" }, `Includes a ${distanceText(ferry)} ferry crossing. The fare isn’t in the price.`) : null,
+      costBlock(item),
+      h("dl", { class: "place" },
+        h("div", {}, h("dt", {}, "From"), h("dd", {}, item.quote.fromName)),
+        h("div", {}, h("dt", {}, "To"), h("dd", {}, item.quote.toName))),
+      h("p", { class: "hint" }, "Wrong place? ",
+        h("a", { href: "#/quote", onclick: () => {
+          Object.assign(lastQuote, { from: item.quote.from, to: item.quote.to, battery: item.trip.battery });
+        } }, "Ask again"), " with a fuller address."),
+      deleteButton(item)
+    ];
   }
 
   function drivesScreen(id) {
@@ -1013,7 +1177,6 @@
       }
       const metres = Drives.distance(drive);
       const hours = (drive.ended - drive.started) / 3600000;
-      const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
       return [
         h("a", { class: "back", href: "#/drives" }, "All drives"),
         title(driveDate(drive)),
@@ -1027,28 +1190,20 @@
         drive.points.some((point) => point[3])
           ? h("p", { class: "hint" }, "GPS was lost along the dashed part, so it’s drawn and measured as a straight line.")
           : null,
-        costBlock(drive, fact),
-        drive.route ? null : h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
-          if (!confirm("Delete this drive?")) {
-            return;
-          }
-          try {
-            await Drives.remove(drive.id);
-            go("drives");
-          } catch (_error) {
-            alert("Your browser couldn’t delete it. Please try again.");
-          }
-        } }, "Delete this drive")
+        costBlock(drive),
+        drive.route ? null : deleteButton(drive)
       ];
     }
     if (!drives.length) {
       return [
+        resultsSwitch("drives"),
         title("Your drives"),
         h("p", { class: "empty" }, "No drives recorded yet."),
         h("a", { class: "add", href: "#/track" }, "Track a drive")
       ];
     }
     return [
+      resultsSwitch("drives"),
       title(drives[0].route ? "Example drives" : "Your drives"),
       drives[0].route
         ? h("p", { class: "notice" }, "These are made up, to show how your drives will look. They disappear once you ",
@@ -1084,7 +1239,8 @@
   const POWER = {
     electric: { name: "Electric", color: "#16883f" },
     gas: { name: "Gas", color: "#2563eb" },
-    unknown: { name: "No estimate", color: "#5b6670" }
+    unknown: { name: "No estimate", color: "#5b6670" },
+    ferry: { name: "Ferry", color: "#9a4fc4" }
   };
 
   function mapKey(drives) {
@@ -1144,8 +1300,8 @@
       const dot = (point, name, fill) => L.circleMarker([point[0], point[1]], {
         radius: 8, color: "#16211c", weight: 3, fillColor: fill, fillOpacity: 1
       }).bindTooltip(name, { permanent: true, direction: "top", offset: [0, -8] }).addTo(group);
-      dot(drive.points[0], "Start", "#ffffff");
-      dot(drive.points.at(-1), "Stop", "#f0c040");
+      dot(drive.points[0], drive.quote ? "From" : "Start", "#ffffff");
+      dot(drive.points.at(-1), drive.quote ? "To" : "Stop", "#f0c040");
     }
     return group;
   }
@@ -1181,12 +1337,18 @@
     if (area === "drives") {
       return id === "cost" ? tripScreen(action) : drivesScreen(action);
     }
+    if (area === "quotes") {
+      return id === "cost" ? tripScreen(action) : quotesScreen(action);
+    }
+    if (area === "quote") {
+      return quoteScreen();
+    }
     return area === "result" ? resultScreen() : null;
   }
 
   function markTab(path) {
     const area = path.split("/")[0];
-    const tab = ["track", "drives", "backup"].includes(area) ? area : "costs";
+    const tab = area === "quotes" ? "drives" : ["quote", "track", "drives", "backup"].includes(area) ? area : "costs";
     for (const link of tabs) {
       if (link.dataset.tab === tab) {
         link.setAttribute("aria-current", "page");
