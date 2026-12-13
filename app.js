@@ -164,10 +164,10 @@
       // Handled by the check below.
     }
     if (!data || data.app !== BACKUP_APP || !Array.isArray(data.cars) || !Array.isArray(data.chargers)) {
-      return { error: "That isn’t a backup file from this calculator, or it’s damaged." };
+      return { error: "That file wasn’t exported from this calculator, or it’s damaged." };
     }
     if (data.version !== 1) {
-      return { error: "That backup was made by a newer version. Refresh this page and try again." };
+      return { error: "That file was made by a newer version. Refresh this page and try again." };
     }
     const base = (item) => ({ id: newId(), name: typeof item?.name === "string" ? item.name.trim().slice(0, 40) : "" });
     const cars = data.cars.map((item) => {
@@ -288,9 +288,11 @@
   // ---------------------------------------------------------------- Page helpers
 
   const app = document.getElementById("app");
+  const backupLink = document.getElementById("backupLink");
   // Nothing is picked until the person picks it, on every visit.
   const answers = { carId: null, chargerId: null, gasPrice: null };
   let notice = ""; // shown once, on the car question
+  let cameFrom = "car"; // where Back goes from the import and export page
 
   function h(tag, props = {}, ...children) {
     const node = document.createElement(tag);
@@ -428,7 +430,7 @@
       damaged
         ? h("p", { class: "notice warning", role: "status" },
           "Some of your saved cars or chargers were damaged and couldn’t be read. ",
-          h("a", { href: "#/backup" }, "Restore a backup"))
+          h("a", { href: "#/backup" }, "Import a backup"))
         : null,
       h("h2", {}, "My Garage"),
       cars.length
@@ -440,8 +442,7 @@
           onpick: () => { answers.carId = car.id; nextStep(); }
         })))
         : h("p", { class: "empty" }, "Your garage is empty. Add your car to start."),
-      h("a", { class: "add", href: "#/car/add" }, "Add a car"),
-      h("p", { class: "footnote" }, h("a", { href: "#/backup" }, "Back up or restore"))
+      h("a", { class: "add", href: "#/car/add" }, "Add a car")
     ].filter(Boolean);
   }
 
@@ -474,7 +475,7 @@
       let backup;
       try {
         backup = file.size > 1000000
-          ? { error: "That file is too big to be a backup from this calculator." }
+          ? { error: "That file is too big to be from this calculator." }
           : readBackup(await file.text());
       } catch (_error) {
         backup = { error: "That file couldn’t be opened." };
@@ -490,29 +491,29 @@
         ? ""
         : ` from ${backup.saved.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}`;
       return h("div", { class: "notice" },
-        h("p", {}, `This backup${when} has ${contents(backup.cars, backup.chargers)}.`),
+        h("p", {}, `This file${when} has ${contents(backup.cars, backup.chargers)}.`),
         backup.skipped ? h("p", {}, `${backup.skipped} damaged ${backup.skipped === 1 ? "entry" : "entries"} will be left out.`) : null,
         nothing ? null : h("p", {}, `It will replace the ${contents(cars, chargers)} saved here now.`),
         h("div", { class: "actions" },
-          h("button", { type: "button", onclick: () => restore(backup) }, "Restore"),
+          h("button", { type: "button", onclick: () => restore(backup) }, "Import"),
           h("button", { type: "button", class: "quiet", onclick: () => outcome.replaceChildren() }, "Cancel")));
     };
 
     return [
-      backLink("car"),
-      title("Back up or restore"),
+      backLink(cameFrom),
+      title("Import or export"),
       h("section", { class: "block" },
-        h("h2", {}, "Back up"),
+        h("h2", {}, "Export"),
         h("p", {}, nothing
-          ? "There’s nothing to back up yet."
+          ? "There’s nothing to export yet."
           : `Save your ${contents(cars, chargers)} to a file. Keep it somewhere safe, or open it on another device.`),
-        h("button", { type: "button", disabled: nothing, onclick: saveFile }, "Save backup file")),
+        h("button", { type: "button", disabled: nothing, onclick: saveFile }, "Export to a file")),
       h("section", { class: "block" },
-        h("h2", {}, "Restore"),
-        h("p", {}, "Lost your cars, or moved to a new device? Open a backup file to get them back."),
+        h("h2", {}, "Import"),
+        h("p", {}, "Lost your cars, or moved to a new device? Open a file you exported to get them back."),
         h("label", { class: "file" },
           h("input", { type: "file", id: "backupFile", accept: ".json,application/json", onchange: openFile }),
-          "Choose backup file"),
+          "Import from a file"),
         outcome)
     ];
   }
@@ -524,7 +525,7 @@
       backup.gasPrice === null || write(GAS_PRICE_KEY, backup.gasPrice)
     ].every(Boolean);
     damaged = false;
-    notice = `Restored ${contents(backup.cars, backup.chargers)}.` +
+    notice = `Imported ${contents(backup.cars, backup.chargers)}.` +
       (kept ? "" : " Your browser isn’t letting this page save, so they’ll be gone when you close it.");
     startOver();
   }
@@ -732,7 +733,14 @@
   }
 
   function render() {
-    const screen = screenFor(location.hash.replace(/^#\//, ""));
+    const path = location.hash.replace(/^#\//, "");
+    const screen = screenFor(path);
+    if (path === "backup") {
+      backupLink.setAttribute("aria-current", "page");
+    } else {
+      backupLink.removeAttribute("aria-current");
+      cameFrom = screen ? path : "car";
+    }
     if (!screen) {
       // An unknown page, or one that needs an earlier answer first.
       history.replaceState(null, "", "#/car");

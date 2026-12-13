@@ -41,13 +41,36 @@ body {
   background: var(--page);
 }
 
-.app-header,
 main {
   width: min(32rem, 100% - 2.5rem);
   margin-inline: auto;
 }
 
-.app-header { padding: 1.1rem 0; }
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 1.1rem 1.25rem;
+}
+
+.header-button {
+  padding: 0.55rem 0.9rem;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.95rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.header-button:hover, .header-button[aria-current] { border-color: var(--link); }
+
+@media (max-width: 23rem) {
+  .app-header .brand img { display: none; }
+  .header-button { padding-inline: 0.65rem; font-size: 0.9rem; }
+}
 
 .brand {
   display: inline-flex;
@@ -136,7 +159,6 @@ a { color: var(--link); }
 
 .add:hover { border-color: var(--link); }
 .empty { margin: 0; color: var(--muted); }
-.footnote { margin: 2rem 0 0; font-size: 0.95rem; }
 
 .notice {
   margin: 0 0 1.5rem;
@@ -150,7 +172,7 @@ a { color: var(--link); }
 .notice p { margin: 0 0 0.4rem; }
 .notice .actions { margin-top: 1rem; }
 
-/* Back up or restore */
+/* Import and export */
 .block { margin-bottom: 2.5rem; }
 .block h2 { font-size: 1.2rem; margin-bottom: 0.3rem; }
 .block > p { margin: 0 0 1rem; color: var(--muted); }
