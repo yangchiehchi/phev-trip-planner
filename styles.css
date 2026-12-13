@@ -194,6 +194,7 @@ a { color: var(--link); }
 }
 
 .notice.warning { border-color: var(--error); }
+form + :is(.notice, .signal):not(:empty) { margin-top: 1.25rem; }
 .notice p { margin: 0 0 0.4rem; }
 .notice .actions { margin-top: 1rem; }
 
