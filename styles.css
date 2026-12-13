@@ -10,8 +10,8 @@
   --sign-hover: #0b5643;
   --lane: #f0c040;
   --charge: #0f6b53;
-  --gas: #a8571c;
-  --gas-sign: #8d4514;
+  --gas: #2563eb;
+  --gas-sign: #1d4ed8;
   --error: #a82c20;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
   font-size: 106.25%;
@@ -27,7 +27,7 @@
     --line: #35443c;
     --link: #7fd1b5;
     --charge: #35a884;
-    --gas: #dc8b4d;
+    --gas: #6b9bf7;
     --error: #ff9c8f;
   }
 }
