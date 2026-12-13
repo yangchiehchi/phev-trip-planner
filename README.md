@@ -20,6 +20,8 @@ The page asks three questions, one at a time: which car, which charger, and the 
 
 Cars (My Garage) and chargers are saved in the browser, on that device only. On the first visit they start with one car from `ev_gas_defaults.conf` and three chargers from `STARTER_CHARGERS` in `app.js`. Later changes to those defaults don't affect people who already have a garage.
 
+"Back up or restore", under My Garage, saves the cars, chargers and last gas price to a `.json` file and loads them back. Restoring replaces what's in the browser, after asking. If saved data turns out to be damaged, the page keeps what it can read, says so, and leaves the original under `<key>.damaged` in local storage.
+
 ## Host on GitHub Pages
 
 1. Push this folder to a GitHub repository.
