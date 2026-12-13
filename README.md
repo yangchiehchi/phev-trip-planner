@@ -24,13 +24,13 @@ The Track tab records a drive with the device's GPS between Start and Stop. The 
 
 The Quote tab estimates a drive before you take it, from two addresses and the battery level. Quotes are listed in Results, under Quotes. A saved quote keeps what was typed, Google's place IDs and the price. The route is asked for again when it's opened, because Google's terms don't allow keeping it.
 
-Maps, addresses and routes come from Google Maps, which needs a key in `google_maps_key.js`:
+Maps, addresses and routes come from Google Maps, which needs a key. **The key is never part of this website or repository.** Each person enters their own under Import / export, and it stays in that browser. Without one, everything except maps and quotes still works. To make a key:
 
 1. In Google Cloud, make a project with billing turned on, and enable the Maps JavaScript API, the Geocoding API and the Routes API.
 2. Make an API key. Limit it to those three APIs, and to the websites `https://yangchiehchi.github.io/*` and `http://localhost:8000/*`.
-3. Give each API a daily limit that stays inside the free monthly amount, and set a budget alert.
+3. On a paid account, give each API a daily limit that stays inside the free monthly amount, and set a budget alert.
 
-The key is visible to anyone who opens the page, which is normal for Google Maps. The limits in steps 2 and 3 are what protect it. Opening a quote uses two address lookups, one route and one map. Every other map uses one map.
+Opening a quote uses two address lookups, one route and one map. Every other map uses one map.
 
 "Import / export", at the top right, saves the cars, chargers, last gas price, drives and quotes to a `.json` file and loads them back. Importing replaces the cars and chargers in the browser, after asking, and adds the drives and quotes to the ones already there. If saved data turns out to be damaged, the page keeps what it can read, says so, and leaves the original under `<key>.damaged` in local storage.
 

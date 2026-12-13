@@ -567,7 +567,11 @@
         h("label", { class: "file" },
           h("input", { type: "file", id: "backupFile", accept: ".json,application/json", onchange: openFile }),
           "Import from a file"),
-        outcome)
+        outcome),
+      h("section", { class: "block" },
+        h("h2", {}, "Google Maps key"),
+        h("p", {}, GoogleMaps.key() ? "Saved on this device. It’s never exported." : "Needed on each device for maps and quotes. It’s never exported."),
+        h("a", { href: "#/key" }, GoogleMaps.key() ? "Change or remove it" : "Add a key"))
     ];
   }
 
@@ -1042,6 +1046,57 @@
     } }, `Delete this ${word}`);
   }
 
+  // ---------------------------------------------------------------- Google Maps key
+
+  // What to show when Google Maps can't be used.
+  function mapsProblem(error) {
+    const { message, aboutKey } = GoogleMaps.explain(error);
+    return aboutKey
+      ? [`${message} `, h("a", { href: "#/key" }, GoogleMaps.key() ? "Change the key" : "Add a key")]
+      : [message];
+  }
+
+  function keyScreen() {
+    const has = Boolean(GoogleMaps.key());
+    const save = (value) => {
+      if (!GoogleMaps.setKey(value)) {
+        alert("Your browser couldn’t save that.");
+        return;
+      }
+      location.hash = value ? "#/quote" : "#/key";
+      location.reload(); // Google Maps can only be loaded with one key at a time
+    };
+    const input = h("input", {
+      id: "mapsKey", name: "mapsKey", type: "password", autocomplete: "off", spellcheck: "false", "aria-describedby": "mapsKey-error"
+    });
+    const error = h("p", { class: "error", id: "mapsKey-error" });
+    return [
+      backLink("backup"),
+      title("Google Maps key"),
+      h("p", {}, has ? "This device has a key saved." : "Maps and quotes come from Google, which needs a key from your own Google account."),
+      h("form", { novalidate: true, onsubmit: (event) => {
+        event.preventDefault();
+        const value = input.value.trim();
+        if (!/^[\w-]{30,100}$/.test(value)) {
+          input.setAttribute("aria-invalid", "true");
+          error.textContent = "That doesn’t look like a key. Copy the whole key from Google Cloud.";
+          input.focus();
+          return;
+        }
+        save(value);
+      } },
+      h("div", { class: "field" }, h("label", { for: "mapsKey" }, has ? "New key" : "Key"), h("div", { class: "entry" }, input), error),
+      h("div", { class: "actions" },
+        h("button", { type: "submit" }, has ? "Replace the key" : "Save the key"),
+        has ? h("button", { type: "button", class: "quiet danger", onclick: () => {
+          if (confirm("Remove the key from this device?")) {
+            save("");
+          }
+        } }, "Remove") : null)),
+      h("p", { class: "hint after-sign" }, "The key is saved only in this browser and sent only to Google. It isn’t part of this website, and it’s left out of exports. Enter it again on each device you use.")
+    ];
+  }
+
   // ---------------------------------------------------------------- Quotes
 
   const lastQuote = { from: "", to: "", battery: "" }; // what was typed, for this visit
@@ -1050,6 +1105,7 @@
     const status = h("p", { class: "signal", role: "status" });
     return [
       title("Where are you going?"),
+      GoogleMaps.key() ? null : h("p", { class: "notice" }, "Quotes need a Google Maps key on this device. ", h("a", { href: "#/key" }, "Add a key")),
       canEstimate()
         ? tripForm({
           places: [
@@ -1069,7 +1125,7 @@
               }
             } catch (error) {
               status.className = "notice warning";
-              status.textContent = GoogleMaps.explain(error).message;
+              status.replaceChildren(...mapsProblem(error));
             }
           }
         })
@@ -1173,7 +1229,7 @@
       }
     }).catch((error) => {
       status.className = "notice warning";
-      status.textContent = GoogleMaps.explain(error).message;
+      status.replaceChildren(...mapsProblem(error));
       retry.hidden = false;
     });
     return [
@@ -1268,12 +1324,12 @@
         { spot: first.points.at(-1), text: first.quote ? "To" : "Stop", color: "#f0c040" }
       ]
       : [];
-    const fail = (text) => {
+    const fail = (error) => {
       box.hidden = true;
-      message.textContent = text;
+      message.replaceChildren(...mapsProblem(error));
     };
     GoogleMaps.whenRefused(fail);
-    GoogleMaps.draw(box, lines, marks).catch((error) => fail(GoogleMaps.explain(error).message));
+    GoogleMaps.draw(box, lines, marks).catch(fail);
     return h("div", { class: "map-block" }, box, mapKey(drives), message);
   }
 
@@ -1302,6 +1358,9 @@
     if (area === "backup") {
       return backupScreen();
     }
+    if (area === "key") {
+      return keyScreen();
+    }
     if (area === "track") {
       return action === "start" ? startScreen() : trackScreen();
     }
@@ -1319,7 +1378,7 @@
 
   function markTab(path) {
     const area = path.split("/")[0];
-    const tab = area === "quotes" ? "drives" : ["quote", "track", "drives", "backup"].includes(area) ? area : "costs";
+    const tab = area === "quotes" ? "drives" : ["quote", "track", "drives", "backup", "key"].includes(area) ? area : "costs";
     for (const link of tabs) {
       if (link.dataset.tab === tab) {
         link.setAttribute("aria-current", "page");
@@ -1339,7 +1398,7 @@
     const path = location.hash.replace(/^#\//, "");
     const screen = screenFor(path);
     markTab(screen ? path : "car");
-    if (path === "backup") {
+    if (path === "backup" || path === "key") {
       backupLink.setAttribute("aria-current", "page");
     } else {
       backupLink.removeAttribute("aria-current");

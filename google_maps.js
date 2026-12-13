@@ -7,33 +7,64 @@
 window.GoogleMaps = (function () {
   "use strict";
 
-  // An error whose message can be shown as it is.
-  class MapsError extends Error {}
+  // The key is never part of this website. Each person enters their own, and it stays
+  // in their browser. It must not be added to any file here, or to exported files.
+  const KEY = "evGas.googleMapsKey.v1";
+
+  function key() {
+    try {
+      return localStorage.getItem(KEY) || "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // An empty key removes it. Returns false if the browser wouldn't save it.
+  function setKey(value) {
+    try {
+      if (value) {
+        localStorage.setItem(KEY, value);
+      } else {
+        localStorage.removeItem(KEY);
+      }
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  // An error whose message can be shown as it is. aboutKey: entering a key may fix it.
+  class MapsError extends Error {
+    constructor(message, aboutKey = false) {
+      super(message);
+      this.aboutKey = aboutKey;
+    }
+  }
 
   const OFFLINE = "Couldn’t reach Google Maps. Check your connection and try again.";
-  const NO_KEY = "Google Maps isn’t set up on this page yet.";
-  const REFUSED = "Google Maps refused this page’s key. Check its settings in Google Cloud.";
+  const NO_KEY = "Maps and quotes need a Google Maps key on this device.";
+  const REFUSED = "Google Maps refused the key saved on this device.";
 
   let loading = null;
   let refused = false;
   let onrefused = () => {};
   window.gm_authFailure = () => {
     refused = true;
-    onrefused(REFUSED);
+    onrefused(new MapsError(REFUSED, true));
   };
 
   function load() {
     if (window.google?.maps?.importLibrary) {
       return Promise.resolve();
     }
-    if (!window.GOOGLE_MAPS_KEY) {
-      return Promise.reject(new MapsError(NO_KEY));
+    if (!key()) {
+      return Promise.reject(new MapsError(NO_KEY, true));
     }
     loading ??= new Promise((resolve, reject) => {
       window.googleMapsLoaded = resolve;
       const script = document.createElement("script");
       script.src = `https://maps.googleapis.com/maps/api/js?${new URLSearchParams({
-        key: window.GOOGLE_MAPS_KEY, v: "weekly", loading: "async", callback: "googleMapsLoaded"
+        key: key(), v: "weekly", loading: "async", callback: "googleMapsLoaded"
       })}`;
       script.onerror = () => {
         script.remove();
@@ -48,7 +79,7 @@ window.GoogleMaps = (function () {
   async function library(name) {
     await load();
     if (refused) {
-      throw new MapsError(REFUSED);
+      throw new MapsError(REFUSED, true);
     }
     return window.google.maps.importLibrary(name);
   }
@@ -60,10 +91,10 @@ window.GoogleMaps = (function () {
     }
     const code = `${error?.code ?? ""} ${error?.message ?? ""}`;
     if (/DENIED|API.?KEY|not authorized/i.test(code)) {
-      return new MapsError(REFUSED);
+      return new MapsError(REFUSED, true);
     }
     if (/EXHAUSTED|OVER_|QUOTA/i.test(code)) {
-      return new MapsError("This page has used up its Google Maps requests for now. Please try again tomorrow.");
+      return new MapsError("This key has used up its Google Maps requests for now. Please try again tomorrow.");
     }
     return new MapsError(navigator.onLine ? "Google Maps couldn’t answer that. Please try again in a minute." : OFFLINE);
   }
@@ -224,7 +255,7 @@ window.GoogleMaps = (function () {
   }
 
   return {
-    directions, draw, missingNumber, MapsError, explain,
+    key, setKey, directions, draw, missingNumber, MapsError, explain,
     whenRefused: (callback) => { onrefused = callback; }
   };
 })();
