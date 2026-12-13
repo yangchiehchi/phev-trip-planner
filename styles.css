@@ -228,6 +228,10 @@ a.pick { text-decoration: none; }
 .facts div { border-bottom: 1px solid var(--line); padding: 0.75rem 0; }
 .facts dd { font-weight: 600; }
 
+.cost { margin: 2rem 0 1.5rem; }
+.cost h2 { margin: 0; color: var(--muted); font-weight: 400; }
+.cost .total { margin: 0 0 0.8rem; font-size: 2.3rem; font-weight: 750; line-height: 1.2; font-variant-numeric: tabular-nums; }
+
 /* Import and export */
 .block { margin-bottom: 2.5rem; }
 .block h2 { font-size: 1.2rem; margin-bottom: 0.3rem; }
@@ -293,7 +297,7 @@ form h2 {
 .entry:focus-within { border-color: var(--link); }
 .entry:has([aria-invalid="true"]) { border-color: var(--error); }
 
-.entry input {
+.entry :is(input, select) {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -304,7 +308,9 @@ form h2 {
   font: inherit;
 }
 
-.entry input:focus-visible { outline: none; }
+.entry :is(input, select):focus-visible { outline: none; }
+.entry option { color: var(--text); background: var(--surface); }
+details .field:first-of-type { margin-top: 0.5rem; }
 .unit { flex: none; color: var(--muted); }
 .unit:first-child { padding-left: 0.9rem; }
 .unit:first-child + input { padding-left: 0.35rem; }

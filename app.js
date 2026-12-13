@@ -7,6 +7,7 @@
   const GARAGE_KEY = "evGas.garage.v1";
   const CHARGERS_KEY = "evGas.chargers.v1";
   const GAS_PRICE_KEY = "evGas.gasPrice.v1";
+  const TRIP_KEY = "evGas.trip.v1"; // the car and charger used for the last drive
   const OLD_SAVED_KEY = "evGasCompare.savedConfigs.v1";
 
   // Used only if ev_gas_defaults.conf can't be loaded. Keep the two the same.
@@ -156,6 +157,10 @@
     });
   }
 
+  const copyTrip = ({ car, charger, battery, battery_kwh, ev_range_km, fuel_economy_l100, kwh_price, gas_price }) => ({
+    car: car.slice(0, 40), charger: charger.slice(0, 40), battery, battery_kwh, ev_range_km, fuel_economy_l100, kwh_price, gas_price
+  });
+
   // Takes only the known fields, so a damaged or edited file can't add anything odd.
   function readBackup(text) {
     let data = null;
@@ -190,7 +195,8 @@
       id: typeof item?.id === "string" && /^[a-z0-9]{8,40}$/.test(item.id) ? item.id : newId(),
       started: item?.started,
       ended: item?.ended,
-      points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null
+      points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null,
+      trip: Drives.isTrip(item?.trip) ? copyTrip(item.trip) : null
     })).filter(Drives.isDrive);
     if (!cars.length && !chargers.length && !drives.length) {
       return { error: "There are no usable cars, chargers or drives in that file." };
@@ -304,6 +310,7 @@
   let map = null; // the map on screen, if any
   let updateTrack = null; // refreshes the numbers while recording
   let ticking = 0;
+  let lastBattery = null; // so it isn't asked twice if recording couldn't start
   // Nothing is picked until the person picks it, on every visit.
   const answers = { carId: null, chargerId: null, gasPrice: null };
   let notice = ""; // shown once, on the next screen that has a place for it
@@ -391,8 +398,10 @@
     if (kind === "text") {
       error = text ? "" : "Give it a name";
     } else {
-      value = text ? Number(text.replace(",", ".").replace(/^\$/, "")) : NaN;
-      if (kind === "price" ? !isPrice(value) : !isPositive(value)) {
+      value = text ? Number(text.replace(",", ".").replace(/^\$/, "").replace(/\s*%$/, "")) : NaN;
+      if (kind === "percent") {
+        error = value >= 0 && value <= 100 ? "" : "Enter a number from 0 to 100";
+      } else if (kind === "price" ? !isPrice(value) : !isPositive(value)) {
         error = kind === "price" ? "Enter a price, such as 1.25" : "Enter a number above 0";
       }
     }
@@ -745,6 +754,11 @@
     ? "under 1 min"
     : timeText((drive.ended - drive.started) / 3600000);
 
+  function costText(drive) {
+    const cost = Drives.cost(drive);
+    return cost ? `about ${money(cost.total)}` : "";
+  }
+
   function driveDate(drive) {
     const date = new Date(drive.started);
     const year = date.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
@@ -781,6 +795,7 @@
     const { state, problem } = Drives.status();
     if (drive) {
       notice = "Drive saved.";
+      lastBattery = null;
       go(`drives/${drive.id}`);
     } else {
       if (state === "idle" && !problem) {
@@ -793,7 +808,6 @@
   function trackScreen() {
     const { state, problem, started, travelled, current } = Drives.status();
     const warning = problem ? h("p", { class: "notice warning", role: "alert" }, TRACK_PROBLEMS[problem]) : null;
-    const begin = (label, name = "round") => h("button", { type: "button", class: name, onclick: () => { Drives.start(); } }, label);
 
     if (state === "interrupted") {
       const until = new Date(started + current.points.at(-1)[2] * 1000)
@@ -804,7 +818,7 @@
         h("p", {}, `The page closed while it was recording. It has ${distanceText(Drives.distance(current))}, up to ${until}.`),
         h("div", { class: "actions" },
           h("button", { type: "button", onclick: stopDrive }, "Save it"),
-          begin("Keep recording", "quiet"))
+          h("button", { type: "button", class: "quiet", onclick: () => { Drives.start(); } }, "Keep recording"))
       ];
     }
     if (state === "unsaved") {
@@ -842,10 +856,140 @@
       title("Track a drive"),
       warning,
       notice ? h("p", { class: "notice", role: "status" }, notice) : null,
-      begin("Start"),
+      h("button", { type: "button", class: "round", onclick: () => go("track/start") }, "Start"),
       h("p", { class: "hint" }, "Keep this page open with the screen on until you press Stop. Phones pause GPS when you lock them or switch apps."),
       h("p", { class: "hint" }, "Your drives are saved only in this browser.")
     ];
+  }
+
+  // Asked before each drive, and again if you correct a drive afterwards.
+  function tripForm({ trip, battery, submit, onsave }) {
+    const cars = list(GARAGE_KEY);
+    const chargers = list(CHARGERS_KEY);
+    const used = read(TRIP_KEY) || {};
+    const pickOne = (items, name, ids) => items.find((item) => item.name === name)
+      || ids.map((id) => items.find((item) => item.id === id)).find(Boolean) || items[0];
+    const car = pickOne(cars, trip?.car, [answers.carId, used.carId]);
+    const charger = pickOne(chargers, trip?.charger, [answers.chargerId, used.chargerId]);
+    const lastPrice = read(GAS_PRICE_KEY);
+    const gasPrice = trip?.gas_price ?? answers.gasPrice ?? (isPositive(lastPrice) ? lastPrice : DEFAULTS.gas_price);
+
+    const select = (key, label, items, chosen) => h("div", { class: "field" },
+      h("label", { for: key }, label),
+      h("div", { class: "entry" },
+        h("select", { id: key, name: key, onchange: summarise },
+          items.map((item) => h("option", { value: item.id, selected: item === chosen }, item.name)))));
+    const summary = h("p", { class: "hint" });
+    const form = h("form", { novalidate: true, oninput: summarise, onsubmit: async (event) => {
+      event.preventDefault();
+      const values = readForm(form, [["battery", "percent"], ["gas_price", "number"]]);
+      if (!values) {
+        if (form.elements.battery.getAttribute("aria-invalid") !== "true") {
+          more.open = true;
+          form.elements.gas_price.focus();
+        }
+        return;
+      }
+      const chosenCar = cars.find((item) => item.id === form.elements.trip_car.value);
+      const chosenCharger = chargers.find((item) => item.id === form.elements.trip_charger.value);
+      write(TRIP_KEY, { carId: chosenCar.id, chargerId: chosenCharger.id });
+      if (!trip) {
+        write(GAS_PRICE_KEY, values.gas_price);
+      }
+      await onsave({
+        car: chosenCar.name,
+        charger: chosenCharger.name,
+        battery: values.battery,
+        battery_kwh: chosenCar.battery_kwh,
+        ev_range_km: chosenCar.ev_range_km,
+        fuel_economy_l100: chosenCar.fuel_economy_l100,
+        kwh_price: compare(chosenCar, chosenCharger, values.gas_price).chargeCost / chosenCar.battery_kwh,
+        gas_price: values.gas_price
+      });
+    } });
+    // Opened the first time, so nobody gets a charger they didn't choose.
+    const more = h("details", { open: !trip && !used.chargerId },
+      h("summary", {}, "Car, charger and gas price"),
+      select("trip_car", "Car", cars, car),
+      select("trip_charger", "Where you last charged", chargers, charger),
+      numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", value: plain(gasPrice) }));
+    const level = numberField({ key: "battery", label: "Battery at the start", unit: "%", value: battery ?? "" });
+    level.classList.add("big");
+    form.append(level, summary, more, h("div", { class: "actions" }, h("button", { type: "submit" }, submit)));
+
+    function summarise() {
+      const name = (key) => form.elements[key].selectedOptions[0].textContent;
+      const typed = Number(form.elements.gas_price.value.trim().replace(",", ".").replace(/^\$/, ""));
+      summary.textContent = `${name("trip_car")}, last charged at ${name("trip_charger")}.` +
+        (isPositive(typed) ? ` Gas at ${price(typed)} per L.` : "");
+    }
+    summarise();
+    return form;
+  }
+
+  const canEstimate = () => list(GARAGE_KEY).length > 0 && list(CHARGERS_KEY).length > 0;
+  const needsSetup = () => h("p", { class: "notice" }, "To estimate what a drive costs, first save a car and a charger under ",
+    h("a", { href: "#/car" }, "Costs"), ".");
+
+  function startScreen() {
+    if (Drives.status().state !== "idle") {
+      return trackScreen();
+    }
+    const begin = async (trip) => {
+      await Drives.start(trip);
+      location.replace("#/track");
+    };
+    return [
+      backLink("track"),
+      title("How full is the battery?"),
+      canEstimate()
+        ? tripForm({ battery: lastBattery, submit: "Start recording", onsave: (trip) => {
+          lastBattery = trip.battery;
+          return begin(trip);
+        } })
+        : needsSetup(),
+      h("button", { type: "button", class: "quiet start-over", onclick: () => begin(null) }, "Start without a cost estimate")
+    ];
+  }
+
+  function tripScreen(id) {
+    const drive = Drives.find(id);
+    if (!drive) {
+      return null;
+    }
+    const trip = Drives.isTrip(drive.trip) ? drive.trip : null;
+    return [
+      backLink(`drives/${id}`),
+      title("What did this drive cost?"),
+      canEstimate()
+        ? tripForm({ trip, battery: trip?.battery, submit: "Save", onsave: async (changed) => {
+          try {
+            await Drives.setTrip(id, changed);
+            go(`drives/${id}`);
+          } catch (_error) {
+            alert("Your browser couldn’t save it. Please try again.");
+          }
+        } })
+        : needsSetup()
+    ];
+  }
+
+  function costBlock(drive, fact) {
+    const cost = Drives.cost(drive);
+    const link = `#/drives/${drive.id}/cost`;
+    if (!cost) {
+      return h("p", {}, h("a", { href: link }, "Estimate what this drive cost"));
+    }
+    const { trip } = drive;
+    return h("section", { class: "cost" },
+      h("h2", {}, "Estimated cost"),
+      h("p", { class: "total" }, money(cost.total)),
+      h("dl", { class: "facts" },
+        fact(`Electric, ${distanceText(cost.electricKm * 1000)}`, money(cost.electric)),
+        fact(`Gas, ${distanceText(cost.gasKm * 1000)}`, money(cost.gas)),
+        fact("Battery", `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`)),
+      h("p", { class: "hint" }, `${trip.car}, last charged at ${trip.charger}. Gas at ${price(trip.gas_price)} per L. `,
+        h("a", { href: link }, "Change")));
   }
 
   function drivesScreen(id) {
@@ -870,6 +1014,7 @@
         drive.points.some((point) => point[3])
           ? h("p", { class: "hint" }, "GPS was lost along the dashed part, so it’s drawn and measured as a straight line.")
           : null,
+        costBlock(drive, fact),
         h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
           if (!confirm("Delete this drive?")) {
             return;
@@ -896,7 +1041,7 @@
       h("ul", { class: "choices" }, drives.map((drive) => h("li", { class: "choice" },
         h("a", { class: "pick", href: `#/drives/${drive.id}` },
           h("strong", {}, driveDate(drive)),
-          h("span", {}, `${distanceText(Drives.distance(drive))}, ${driveTime(drive)}`)))))
+          h("span", {}, [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", "))))))
     ];
   }
 
@@ -1007,10 +1152,10 @@
       return backupScreen();
     }
     if (area === "track") {
-      return trackScreen();
+      return action === "start" ? startScreen() : trackScreen();
     }
     if (area === "drives") {
-      return drivesScreen(action);
+      return id === "cost" ? tripScreen(action) : drivesScreen(action);
     }
     return area === "result" ? resultScreen() : null;
   }
@@ -1055,7 +1200,9 @@
     window.scrollTo(0, 0);
     app.querySelector("h1").focus({ preventScroll: true });
     notice = "";
-    Drives.clearProblem();
+    if (path !== "track") {
+      Drives.clearProblem();
+    }
   }
 
   Drives.listen((what) => {

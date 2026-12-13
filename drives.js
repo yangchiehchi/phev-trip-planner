@@ -14,6 +14,8 @@ window.Drives = (function () {
   // A drive is { id, started, ended, points }. Times are in ms, and ended is null
   // while recording. Each point is [latitude, longitude, seconds since the start],
   // with a fourth value of 1 if the route before it is missing.
+  // It can also have a trip: what the cost estimate needs, as it was that day, so
+  // editing a car or charger later doesn't change old drives.
 
   // ---------------------------------------------------------------- Storage
 
@@ -56,6 +58,38 @@ window.Drives = (function () {
     return Boolean(drive) && typeof drive.id === "string" && Number.isFinite(drive.started) &&
       Number.isFinite(drive.ended) && drive.ended >= drive.started &&
       Array.isArray(drive.points) && drive.points.length >= 2 && drive.points.every(isPoint);
+  }
+
+  function isTrip(trip) {
+    return Boolean(trip) && typeof trip.car === "string" && typeof trip.charger === "string" &&
+      trip.battery >= 0 && trip.battery <= 100 && trip.kwh_price >= 0 &&
+      ["battery", "battery_kwh", "ev_range_km", "fuel_economy_l100", "kwh_price", "gas_price"].every((key) => Number.isFinite(trip[key])) &&
+      ["battery_kwh", "ev_range_km", "fuel_economy_l100", "gas_price"].every((key) => trip[key] > 0);
+  }
+
+  // Electricity first, then gas for whatever the battery couldn't cover.
+  // Null if the drive has no battery level to work from.
+  function cost(drive) {
+    const trip = drive.trip;
+    if (!isTrip(trip)) {
+      return null;
+    }
+    const km = distance(drive) / 1000;
+    const electricKm = Math.min(km, trip.ev_range_km * trip.battery / 100);
+    const gasKm = km - electricKm;
+    const electric = electricKm / trip.ev_range_km * trip.battery_kwh * trip.kwh_price;
+    const gas = gasKm * trip.fuel_economy_l100 / 100 * trip.gas_price;
+    return {
+      electricKm, gasKm, electric, gas,
+      total: electric + gas,
+      batteryLeft: Math.max(0, trip.battery - electricKm / trip.ev_range_km * 100)
+    };
+  }
+
+  async function setTrip(id, trip) {
+    const changed = { ...finished.find((drive) => drive.id === id), trip };
+    await put(changed);
+    finished = finished.map((drive) => drive.id === id ? changed : drive);
   }
 
   const newestFirst = (a, b) => b.started - a.started;
@@ -154,7 +188,8 @@ window.Drives = (function () {
     }
   }
 
-  async function start() {
+  // The trip is ignored when carrying on with an interrupted drive, which has its own.
+  async function start(trip = null) {
     if (state !== "idle" && state !== "interrupted") {
       return;
     }
@@ -175,7 +210,7 @@ window.Drives = (function () {
       travelled = distance(current);
       mayHaveGap = true;
     } else {
-      current = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), started: Date.now(), ended: null, points: [] };
+      current = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), started: Date.now(), ended: null, points: [], trip };
       travelled = 0;
       mayHaveGap = false;
     }
@@ -318,7 +353,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, isDrive, distance,
+    load, remove, add, start, stop, setTrip, isDrive, isTrip, distance, cost,
     list: () => finished,
     find: (id) => finished.find((drive) => drive.id === id) || null,
     status: () => ({ state, problem, signal, started: current?.started ?? null, travelled, current }),
