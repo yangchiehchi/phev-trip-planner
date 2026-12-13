@@ -16,7 +16,9 @@ Then open:
 http://localhost:8000/
 ```
 
-The PWA reads startup defaults from `ev_gas_defaults.conf`, saves named configurations in browser storage, and can export or import `.conf` files using the same `key=value` format.
+The page asks three questions, one at a time: which car, which charger, and the gas price. Then it shows which is cheaper. Nothing is compared until a car is picked.
+
+Cars (My Garage) and chargers are saved in the browser, on that device only. On the first visit they start with one car from `ev_gas_defaults.conf` and three chargers from `STARTER_CHARGERS` in `app.js`. Later changes to those defaults don't affect people who already have a garage.
 
 ## Host on GitHub Pages
 

@@ -9,6 +9,9 @@ This repository contains a small Bash-based EV charging versus gas cost calculat
 - `ev_gas_configs/` is created at runtime for saved user configurations. Saved files use the same `key=value` format as the defaults file.
 - `AGENTS.md` documents contributor and agent expectations.
 
+- `index.html`, `app.js` and `styles.css` are the web version: a three-question quiz, then the answer. Show one question per screen and keep extra numbers under "More details".
+- `service-worker.js` keeps copies for offline use. If you rename a file or change its `?v=` number, update `APP_SHELL` there too.
+
 Keep the project flat unless the script grows enough to justify splitting helpers or tests into separate directories.
 
 ## Build, Test, and Development Commands
@@ -33,7 +36,7 @@ There is no formal test framework. For every behavior change, run `bash -n` and 
 
 ## Commit & Pull Request Guidelines
 
-This directory is not currently a Git repository, so no existing history conventions are available. Use short imperative commit messages if Git is initialized later, such as `Add saved configuration support`.
+Use short imperative commit messages, such as `Add saved configuration support`. Work on the `dev` branch: `main` is published as the live page.
 
 Pull requests should summarize the user-visible change, list manual test commands and results, and mention any changes to config file fields or menu numbering.
 
