@@ -95,6 +95,28 @@
 
   const find = (key, id) => list(key).find((item) => item.id === id) || null;
 
+  // Which car in the garage a drive was in. By name if its ID isn't here any more, such
+  // as when a car was removed and added again.
+  const carOf = (trip, cars = list(GARAGE_KEY)) =>
+    cars.find((car) => car.id === trip?.car_id) || cars.find((car) => car.name === trip?.car) || null;
+
+  // Each car keeps its average economy: { drives, km, km_per_kwh, litres_per_100 }, or
+  // null. Call this whenever drives or cars change. It's always worked out again from
+  // the drives, so correcting or deleting one corrects the average too.
+  let drivesLoaded = false; // if they couldn't be read, the saved averages are left alone
+  function updateAverages() {
+    if (!drivesLoaded) {
+      return;
+    }
+    const cars = list(GARAGE_KEY);
+    const updated = cars.map((car) => ({
+      ...car, average: Drives.average(Drives.list().filter((drive) => carOf(drive.trip, cars) === car))
+    }));
+    if (JSON.stringify(updated) !== JSON.stringify(cars)) {
+      write(GARAGE_KEY, updated);
+    }
+  }
+
   async function loadDefaults() {
     try {
       const response = await fetch(DEFAULTS_PATH);
@@ -158,8 +180,13 @@
     });
   }
 
-  const copyTrip = ({ car, charger, battery, battery_kwh, ev_range_km, fuel_economy_l100, kwh_price, gas_price }) => ({
-    car: car.slice(0, 40), charger: charger.slice(0, 40), battery, battery_kwh, ev_range_km, fuel_economy_l100, kwh_price, gas_price
+  const isId = (id) => typeof id === "string" && /^[a-z0-9]{8,40}$/.test(id);
+  const READINGS = ["battery_end", "fuel_start", "fuel_end", "fuel_tank_l"]; // not on every trip
+
+  const copyTrip = ({ car, charger, battery, battery_kwh, ev_range_km, fuel_economy_l100, kwh_price, gas_price, ...rest }) => ({
+    car: car.slice(0, 40), charger: charger.slice(0, 40), battery, battery_kwh, ev_range_km, fuel_economy_l100, kwh_price, gas_price,
+    ...(isId(rest.car_id) ? { car_id: rest.car_id } : {}),
+    ...Object.fromEntries(READINGS.filter((key) => Number.isFinite(rest[key])).map((key) => [key, rest[key]]))
   });
 
   // Takes only the known fields, so a damaged or edited file can't add anything odd.
@@ -177,8 +204,13 @@
       return { error: "That file was made by a newer version. Refresh this page and try again." };
     }
     const base = (item) => ({ id: newId(), name: typeof item?.name === "string" ? item.name.trim().slice(0, 40) : "" });
+    const carIds = new Set();
     const cars = data.cars.map((item) => {
       const car = base(item);
+      if (isId(item?.id) && !carIds.has(item.id)) {
+        car.id = item.id; // the drives in the file refer to it
+      }
+      carIds.add(car.id);
       for (const field of CAR_FIELDS.slice(1)) {
         car[field.key] = item?.[field.key];
       }
@@ -194,7 +226,7 @@
     const savedDrives = Array.isArray(data.drives) ? data.drives : [];
     const savedQuotes = Array.isArray(data.quotes) ? data.quotes : [];
     const copyDrive = (item) => ({
-      id: typeof item?.id === "string" && /^[a-z0-9]{8,40}$/.test(item.id) ? item.id : newId(),
+      id: isId(item?.id) ? item.id : newId(),
       started: item?.started,
       ended: item?.ended,
       points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null,
@@ -318,7 +350,9 @@
   const liveDot = document.getElementById("liveDot");
   let updateTrack = null; // refreshes the numbers while recording
   let ticking = 0;
-  let lastBattery = null; // so it isn't asked twice if recording couldn't start
+  let lastBattery = null; // these two, so they aren't asked twice if recording couldn't start
+  let lastFuel = null;
+  let nextTrip = null; // the first half of the answers before a drive
   // Nothing is picked until the person picks it, on every visit.
   const answers = { carId: null, chargerId: null, gasPrice: null };
   let notice = ""; // shown once, on the next screen that has a place for it
@@ -369,12 +403,99 @@
     return h("a", { class: "back", href: `#/${path}` }, "Back");
   }
 
-  function choice({ name, detail, selected, onpick, editPath }) {
+  function choice({ name, detail, more, selected, onpick, editPath }) {
     return h("li", { class: selected ? "choice selected" : "choice" },
       h("button", { type: "button", class: "pick", "aria-pressed": selected ? "true" : "false", onclick: onpick },
-        h("strong", {}, name), h("span", {}, detail)),
+        h("strong", {}, name), h("span", {}, detail), more ? h("span", {}, more) : null),
       h("a", { class: "edit", href: `#/${editPath}`, "aria-label": `Edit ${name}` }, "Edit"));
   }
+
+  function svg(tag, props = {}, ...children) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(props)) {
+      node.setAttribute(key, value);
+    }
+    node.append(...children.flat());
+    return node;
+  }
+
+  // The fuel gauge of a Mazda CX-90 PHEV, drawn from its owner's manual: the right side
+  // of a dial, with E at the bottom, F at the top, a mark every eighth and fine ones
+  // every 2%.
+  const GAUGE_SWEEP = 53.8; // degrees from the middle to E or F
+  const gaugeAngle = (level) => (level / 50 - 1) * GAUGE_SWEEP;
+
+  function fuelGauge() {
+    const at = (degrees, r) => {
+      const a = degrees * Math.PI / 180;
+      return [r * Math.cos(a), -r * Math.sin(a)].map((n) => n.toFixed(1));
+    };
+    const ray = (degrees, from, to, name) => {
+      const [x1, y1] = at(degrees, from);
+      const [x2, y2] = at(degrees, to);
+      return svg("line", { x1, y1, x2, y2, class: name });
+    };
+    const arc = (degrees, r) => svg("path", { d: `M${at(-degrees, r)}A${r} ${r} 0 0 0 ${at(degrees, r)}`, class: "rim" });
+    const letter = (text, degrees) => {
+      const [x, y] = at(degrees, 280);
+      return svg("text", { x, y }, text);
+    };
+    const fine = Array.from({ length: 49 }, (_, i) => ray(gaugeAngle((i + 1) * 2), 336, 347, "fine"));
+    const eighths = [1, 2, 3, 4, 5, 6, 7].map((n) =>
+      ray(gaugeAngle(n * 12.5), n % 2 ? 313 : 317, n % 2 ? 326 : 334, n % 2 ? "eighth" : "quarter"));
+    const needle = svg("line", { x1: 206, y1: 0, x2: 318, y2: 0, class: "needle" });
+    const node = svg("svg", { viewBox: "55 -345 330 690", class: "gauge", "aria-hidden": "true" },
+      arc(72, 357), arc(GAUGE_SWEEP, 204), fine, eighths,
+      [-1, 1].flatMap((side) => [ray(side * GAUGE_SWEEP, 309, 347, "end"), ray(side * GAUGE_SWEEP, 204, 242, "rim")]),
+      letter("F", GAUGE_SWEEP), letter("E", -GAUGE_SWEEP),
+      svg("path", { d: "M242 0l10 -7v14zM264 18V-17q0 -3 3 -3h16q3 0 3 3V18M260 18h30M264 -2h22M286 2h4q4 0 4 4v5q0 4 4 4t4 -4V-8l-9 -10", class: "pump" }),
+      needle);
+    return { node, show: (level) => needle.setAttribute("transform", `rotate(${-gaugeAngle(level)})`) };
+  }
+
+  // The gauge with a slider under it. Tank is a function, since the car can change.
+  // Call refresh to redraw it. Note, if given, makes the line under the level.
+  function fuelField({ key, label, value, tank, note }) {
+    const gauge = fuelGauge();
+    const percent = h("strong", {});
+    const litres = h("span", {});
+    const extra = h("span", {});
+    const slider = h("input", {
+      type: "range", id: key, name: key, min: "0", max: "100", step: "1", value, "aria-describedby": `${key}-error`
+    });
+    const nudge = (by, text, name) => h("button", { type: "button", class: "nudge", "aria-label": name, onclick: () => {
+      slider.value = Number(slider.value) + by;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    } }, text);
+    const error = h("p", { class: "error", id: `${key}-error`, role: "alert" });
+    const node = h("div", { class: "field fuel" },
+      h("label", { for: key }, label),
+      h("div", { class: "fuel-level" }, gauge.node, h("div", {}, percent, litres, extra)),
+      h("div", { class: "fuel-slider" },
+        nudge(-1, "−", `${label}: a little less`), slider, nudge(1, "+", `${label}: a little more`)),
+      h("div", { class: "fuel-ends", "aria-hidden": "true" }, h("span", {}, "Empty"), h("span", {}, "Full")),
+      error);
+    const refresh = () => {
+      const level = Number(slider.value);
+      gauge.show(level);
+      percent.textContent = `${level}%`;
+      litres.textContent = `about ${(level / 100 * tank()).toFixed(1)} L`;
+      extra.textContent = note ? note(level) : "";
+      slider.setAttribute("aria-valuetext", `${level}%, ${litres.textContent}`);
+    };
+    slider.addEventListener("input", () => {
+      error.textContent = "";
+      refresh();
+    });
+    refresh();
+    return { node, refresh, level: () => Number(slider.value), fail: (text) => {
+      error.textContent = text;
+      slider.focus();
+    } };
+  }
+
+  const fuelUsedText = (start, end, tank) => end > start ? "more than at the start" : `${((start - end) / 100 * tank).toFixed(1)} L used`;
+  const FUEL_WENT_UP = "This is higher than at the start. If you filled up on the way, the gauge can’t show how much the drive used.";
 
   function numberField({ key, label, unit, hint, value, prefix }) {
     const describedBy = [hint ? `${key}-hint` : "", `${key}-error`].filter(Boolean).join(" ");
@@ -455,6 +576,29 @@
 
   // ---------------------------------------------------------------- Screens
 
+  function averageText(average) {
+    const parts = [
+      average?.km_per_kwh ? `${average.km_per_kwh.toFixed(1)}\u00a0km/kWh` : "",
+      average?.litres_per_100 ? `${average.litres_per_100.toFixed(1)}\u00a0L/100\u00a0km` : ""
+    ].filter(Boolean);
+    return parts.length ? `Average ${parts.join(", ")}` : "";
+  }
+
+  const economyReadout = (kmPerKwh, litresPer100, none) => h("div", { class: "readout economy" },
+    [["Electric", kmPerKwh, "km/kWh"], ["Gas", litresPer100, "L/100 km"]].map(([label, value, unit]) => h("div", {},
+      h("span", {}, label), h("strong", {}, value === null ? "–" : value.toFixed(1)), h("span", {}, value === null ? none : unit))));
+
+  function averageBlock({ average }) {
+    return h("section", { class: "average" },
+      h("h2", {}, "Average from your drives"),
+      average
+        ? [
+          economyReadout(average.km_per_kwh, average.litres_per_100, "not used yet"),
+          h("p", { class: "hint" }, `From ${average.drives} drive${average.drives === 1 ? "" : "s"} with battery and fuel readings, ${distanceText(average.km * 1000)} in all.`)
+        ]
+        : h("p", { class: "hint" }, "Nothing yet. ", h("a", { href: "#/track" }, "Track a drive"), " and enter the battery and fuel levels to see what your car really uses."));
+  }
+
   function carScreen() {
     const cars = list(GARAGE_KEY);
     return [
@@ -471,6 +615,7 @@
         ? h("ul", { class: "choices" }, cars.map((car) => choice({
           name: car.name,
           detail: `${plain(car.ev_range_km)} km electric range`,
+          more: averageText(car.average),
           selected: car.id === answers.carId,
           editPath: `car/edit/${car.id}`,
           onpick: () => { answers.carId = car.id; nextStep(); }
@@ -589,6 +734,7 @@
     } catch (_error) {
       drivesKept = false;
     }
+    updateAverages();
     damaged = damaged && !hasSetup(backup);
     notice = `Imported ${contents(backup.cars, backup.chargers, ...(drivesKept ? [backup.drives, backup.quotes] : []))}.` +
       (kept ? "" : " Your browser isn’t letting this page save, so they’ll be gone when you close it.") +
@@ -607,8 +753,9 @@
       if (!values) {
         return;
       }
-      const saved = { id: car ? car.id : newId(), ...values };
+      const saved = { ...(car ? find(GARAGE_KEY, car.id) : { id: newId() }), ...values }; // keeps its average
       saveItem(GARAGE_KEY, saved);
+      updateAverages();
       if (car) {
         go("car");
       } else {
@@ -625,7 +772,7 @@
     h("div", { class: "actions" },
       h("button", { type: "submit" }, car ? "Save changes" : "Save to My Garage"),
       car ? removeButton(GARAGE_KEY, car, "car") : null));
-    return [backLink("car"), title(car ? `Edit ${car.name}` : "Add a car"), form];
+    return [backLink("car"), title(car ? `Edit ${car.name}` : "Add a car"), car ? averageBlock(car) : null, form].filter(Boolean);
   }
 
   function chargerScreen() {
@@ -818,7 +965,8 @@
     if (drive) {
       notice = "Drive saved.";
       lastBattery = null;
-      go(`drives/${drive.id}`);
+      lastFuel = null;
+      go(readingsPath(drive) || `drives/${drive.id}`);
     } else {
       if (state === "idle" && !problem) {
         notice = "Nothing was saved, because no movement was picked up.";
@@ -888,14 +1036,24 @@
   const examples = () => Drives.list().length ? [] : (window.EXAMPLE_DRIVES || []);
   const findDrive = (id) => Drives.find(id) || examples().find((drive) => drive.id === id) || null;
 
-  // Asked before each drive, and again if you correct a drive afterwards.
-  function tripForm({ trip, battery, submit, onsave, remember = true, places = [] }) {
+  // Where to enter what the gauges said after a drive, or null if it has no trip. Drives
+  // from before the fuel level was asked need the form with everything on it.
+  function readingsPath(drive) {
+    if (!Drives.isTrip(drive.trip)) {
+      return null;
+    }
+    return `drives/${drive.id}/${Number.isFinite(drive.trip.fuel_start) ? "battery" : "cost"}`;
+  }
+
+  // Asked before each drive, and again if you correct a drive afterwards. Readings adds
+  // the battery level at the end, and the fuel at both ends.
+  function tripForm({ trip, battery, submit, onsave, remember = true, places = [], readings = false }) {
     const cars = list(GARAGE_KEY);
     const chargers = list(CHARGERS_KEY);
     const used = read(TRIP_KEY) || {};
     const pickOne = (items, name, ids) => items.find((item) => item.name === name)
       || ids.map((id) => items.find((item) => item.id === id)).find(Boolean) || items[0];
-    const car = pickOne(cars, trip?.car, [answers.carId, used.carId]);
+    const car = carOf(trip, cars) || pickOne(cars, null, [answers.carId, used.carId]);
     const charger = pickOne(chargers, trip?.charger, [answers.chargerId, used.chargerId]);
     const lastPrice = read(GAS_PRICE_KEY);
     const gasPrice = trip?.gas_price ?? answers.gasPrice ?? (isPositive(lastPrice) ? lastPrice : DEFAULTS.gas_price);
@@ -908,12 +1066,22 @@
     const summary = h("p", { class: "hint" });
     const form = h("form", { novalidate: true, oninput: summarise, onsubmit: async (event) => {
       event.preventDefault();
-      const values = readForm(form, [...places.map(({ key }) => [key, "address"]), ["battery", "percent"], ["gas_price", "number"]]);
+      const finished = readings && form.elements.battery_end.value.trim() !== "";
+      const values = readForm(form, [
+        ...places.map(({ key }) => [key, "address"]),
+        ["battery", "percent"],
+        ...(finished ? [["battery_end", "percent"]] : []),
+        ["gas_price", "number"]
+      ]);
       if (!values) {
         if (form.elements.gas_price.getAttribute("aria-invalid") === "true") {
           more.open = true;
         }
         form.querySelector("[aria-invalid=\"true\"]").focus();
+        return;
+      }
+      if (finished && fuelEnd.level() > fuelStart.level()) {
+        fuelEnd.fail(FUEL_WENT_UP);
         return;
       }
       const chosenCar = cars.find((item) => item.id === form.elements.trip_car.value);
@@ -928,13 +1096,17 @@
       button.disabled = true; // until it's done, so it can't be sent twice
       await onsave({
         car: chosenCar.name,
+        car_id: chosenCar.id,
         charger: chosenCharger.name,
         battery: values.battery,
         battery_kwh: chosenCar.battery_kwh,
         ev_range_km: chosenCar.ev_range_km,
         fuel_economy_l100: chosenCar.fuel_economy_l100,
         kwh_price: compare(chosenCar, chosenCharger, values.gas_price).chargeCost / chosenCar.battery_kwh,
-        gas_price: values.gas_price
+        gas_price: values.gas_price,
+        fuel_tank_l: chosenCar.fuel_tank_l,
+        ...(finished || (readings && Number.isFinite(trip?.fuel_start)) ? { fuel_start: fuelStart.level() } : {}),
+        ...(finished ? { battery_end: values.battery_end, fuel_end: fuelEnd.level() } : {})
       }, values);
       button.disabled = false;
     } });
@@ -946,13 +1118,29 @@
       numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", value: plain(gasPrice) }));
     const level = numberField({ key: "battery", label: "Battery at the start", unit: "%", value: battery ?? "" });
     level.classList.add("big");
-    form.append(...places.map((field) => textField({ ...field, longest: "200" })), level, summary, more, h("div", { class: "actions" }, h("button", { type: "submit" }, submit)));
+    const tank = () => cars.find((item) => item.id === form.elements.trip_car?.value)?.fuel_tank_l ?? car.fuel_tank_l;
+    const startLevel = trip?.fuel_start ?? usualFuel();
+    const fuelStart = readings ? fuelField({ key: "fuel_start", label: "Fuel at the start", value: startLevel, tank }) : null;
+    const fuelEnd = readings
+      ? fuelField({
+        key: "fuel_end", label: "Fuel at the end", value: trip?.fuel_end ?? startLevel, tank,
+        note: (end) => fuelUsedText(fuelStart.level(), end, tank())
+      })
+      : null;
+    const levelAfter = readings
+      ? numberField({ key: "battery_end", label: "Battery at the end", hint: "Leave it empty to only get an estimate", unit: "%", value: trip?.battery_end ?? "" })
+      : null;
+    levelAfter?.classList.add("big");
+    form.append(...places.map((field) => textField({ ...field, longest: "200" })), level,
+      ...(readings ? [levelAfter, fuelStart.node, fuelEnd.node] : []), summary, more, h("div", { class: "actions" }, h("button", { type: "submit" }, submit)));
 
     function summarise() {
       const name = (key) => form.elements[key].selectedOptions[0].textContent;
       const typed = Number(form.elements.gas_price.value.trim().replace(",", ".").replace(/^\$/, ""));
       summary.textContent = `${name("trip_car")}, last charged at ${name("trip_charger")}.` +
         (isPositive(typed) ? ` Gas at ${price(typed)} per L.` : "");
+      fuelStart?.refresh();
+      fuelEnd?.refresh();
     }
     summarise();
     return form;
@@ -966,21 +1154,97 @@
     if (Drives.status().state !== "idle") {
       return trackScreen();
     }
-    const begin = async (trip) => {
-      await Drives.start(trip);
-      location.replace("#/track");
-    };
     return [
       backLink("track"),
       title("How full is the battery?"),
       canEstimate()
-        ? tripForm({ battery: lastBattery, submit: "Start recording", onsave: (trip) => {
+        ? tripForm({ battery: lastBattery, submit: "Next", onsave: (trip) => {
           lastBattery = trip.battery;
-          return begin(trip);
+          nextTrip = trip;
+          go("track/fuel");
         } })
         : needsSetup(),
       h("button", { type: "button", class: "quiet start-over", onclick: () => begin(null) }, "Start without a cost estimate")
     ];
+  }
+
+  async function begin(trip) {
+    await Drives.start(trip);
+    location.replace("#/track");
+  }
+
+  // What the gauge most likely says now: the same as after the last drive.
+  const usualFuel = () => lastFuel ?? Drives.list().find((drive) => Number.isFinite(drive.trip?.fuel_end))?.trip.fuel_end ?? 50;
+  const gaugeHint = () => h("p", { class: "hint" }, "Match the needle to your car’s gauge, parked on level ground. It’s drawn like the one in a Mazda CX-90 plug-in hybrid.");
+
+  function startFuelScreen() {
+    if (Drives.status().state !== "idle" || !nextTrip) {
+      return startScreen();
+    }
+    const trip = nextTrip;
+    const fuel = fuelField({ key: "fuel_start", label: "Fuel at the start", value: usualFuel(), tank: () => trip.fuel_tank_l });
+    const form = h("form", { novalidate: true, onsubmit: async (event) => {
+      event.preventDefault();
+      form.querySelector("button[type=submit]").disabled = true;
+      lastFuel = fuel.level();
+      nextTrip = null;
+      await begin({ ...trip, fuel_start: lastFuel });
+    } },
+    fuel.node, gaugeHint(), h("div", { class: "actions" }, h("button", { type: "submit" }, "Start recording")));
+    return [backLink("track/start"), title("How full is the tank?"), form];
+  }
+
+  async function saveReadings(drive, readings, next) {
+    try {
+      await Drives.setTrip(drive.id, { ...drive.trip, ...readings });
+      updateAverages();
+      go(next);
+    } catch (_error) {
+      alert("Your browser couldn’t save it. Please try again.");
+    }
+  }
+
+  // The two questions after a drive: the battery, then the fuel.
+  function endScreen(id, question) {
+    const drive = Drives.find(id);
+    if (!drive || !Drives.isTrip(drive.trip) || !Number.isFinite(drive.trip.fuel_start)) {
+      return null;
+    }
+    const { trip } = drive;
+    const page = `drives/${id}`;
+    const skip = h("a", { class: "skip", href: `#/${page}` }, "Skip, and only estimate the cost");
+    const saved = notice ? h("p", { class: "notice", role: "status" }, notice) : null;
+    if (question === "battery") {
+      const level = numberField({ key: "battery_end", label: "Battery at the end", hint: `It was ${plain(trip.battery)}% at the start`, unit: "%", value: trip.battery_end ?? "" });
+      level.classList.add("big");
+      const form = h("form", { novalidate: true, onsubmit: (event) => {
+        event.preventDefault();
+        const values = readForm(form, [["battery_end", "percent"]]);
+        if (values) {
+          saveReadings(drive, values, `${page}/fuel`);
+        }
+      } }, level, h("div", { class: "actions" }, h("button", { type: "submit" }, "Next")));
+      return [saved, title("How full is the battery now?"), form, skip];
+    }
+    if (!Number.isFinite(trip.battery_end)) {
+      return endScreen(id, "battery");
+    }
+    const tank = trip.fuel_tank_l;
+    const fuel = fuelField({
+      key: "fuel_end", label: "Fuel at the end", value: trip.fuel_end ?? trip.fuel_start, tank: () => tank,
+      note: (end) => fuelUsedText(trip.fuel_start, end, tank)
+    });
+    const form = h("form", { novalidate: true, onsubmit: (event) => {
+      event.preventDefault();
+      if (fuel.level() > trip.fuel_start) {
+        fuel.fail(FUEL_WENT_UP);
+      } else {
+        saveReadings(drive, { fuel_end: fuel.level() }, page);
+      }
+    } },
+    fuel.node, h("p", { class: "hint" }, `It was ${trip.fuel_start}% at the start.`), gaugeHint(),
+    h("div", { class: "actions" }, h("button", { type: "submit" }, "See what it cost")));
+    return [backLink(`${page}/battery`), title("How full is the tank now?"), form, skip];
   }
 
   function tripScreen(id) {
@@ -994,7 +1258,7 @@
       backLink(page),
       title(drive.quote ? "Change this quote" : "What did this drive cost?"),
       canEstimate()
-        ? tripForm({ trip, battery: trip?.battery, submit: "Save", remember: !drive.route, onsave: async (changed) => {
+        ? tripForm({ trip, battery: trip?.battery, submit: "Save", remember: !drive.route, readings: !drive.quote, onsave: async (changed) => {
           if (drive.route) {
             drive.trip = changed; // an example: only until the page closes
             go(page);
@@ -1002,6 +1266,7 @@
           }
           try {
             await Drives.setTrip(id, changed);
+            updateAverages();
             go(page);
           } catch (_error) {
             alert("Your browser couldn’t save it. Please try again.");
@@ -1020,15 +1285,48 @@
       return h("p", {}, h("a", { href: link }, "Estimate what this drive cost"));
     }
     const { trip } = drive;
+    const { measured } = cost;
     return h("section", { class: "cost" },
-      drive.quote ? null : h("h2", {}, "Estimated cost"),
+      drive.quote ? null : h("h2", {}, measured ? "Cost, from your readings" : "Estimated cost"),
       drive.quote ? null : h("p", { class: "total" }, money(cost.total)),
+      drive.quote || measured ? null : missingReadings(drive),
+      measured
+        ? economyReadout(cost.kmPerKwh, cost.litresPer100, "not used")
+        : null,
       h("dl", { class: "facts" },
         fact(`Electric, ${distanceText(cost.electricKm * 1000)}`, money(cost.electric)),
         fact(`Gas, ${distanceText(cost.gasKm * 1000)}`, money(cost.gas)),
-        fact("Battery", `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`)),
+        fact("Battery", measured
+          ? `${plain(trip.battery)}% to ${plain(trip.battery_end)}%, ${cost.kwh.toFixed(1)} kWh`
+          : `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`),
+        measured ? fact("Fuel", `${trip.fuel_start}% to ${trip.fuel_end}%, ${cost.litres.toFixed(1)} L`) : null),
+      measured ? measuredNotes(trip, cost).map((text) => h("p", { class: "hint" }, text)) : null,
       h("p", { class: "hint" }, `${trip.car}, last charged at ${trip.charger}. Gas at ${price(trip.gas_price)} per L. `,
         h("a", { href: link }, "Change")));
+  }
+
+  function missingReadings(drive) {
+    return Drives.used(drive.trip)
+      ? h("p", { class: "hint" }, "Your readings show no battery or gas used, so this is worked out from your car’s rated range instead.")
+      : h("p", {}, h("a", { href: `#/${readingsPath(drive)}` }, "Enter the battery and fuel levels"), " to get the real cost and economy.");
+  }
+
+  // How far to trust the numbers.
+  function measuredNotes(trip, { kwh, litres, fit }) {
+    const notes = [];
+    if (fit > 2 || fit < 0.5) {
+      notes.push(`These readings are far ${fit > 2 ? "less" : "more"} than this distance should take. Check them, or the car’s battery and tank size.`);
+    }
+    if (trip.battery_end > trip.battery) {
+      notes.push("The battery gained charge on the way, so the gas figure includes charging it.");
+    }
+    if (kwh > 0 && litres > 0) {
+      notes.push("Your car used both, so the distance on each is an estimate, split by your car’s ratings.");
+    }
+    if (litres > 0 && litres < trip.fuel_tank_l / 10) {
+      notes.push(`One small mark on the fuel gauge is about ${(trip.fuel_tank_l / 50).toFixed(1)} L, so the gas numbers are rough on a drive this short.`);
+    }
+    return notes;
   }
 
   function deleteButton(drive) {
@@ -1039,6 +1337,7 @@
       }
       try {
         await Drives.remove(drive.id);
+        updateAverages();
         go(`${word}s`);
       } catch (_error) {
         alert("Your browser couldn’t delete it. Please try again.");
@@ -1362,10 +1661,10 @@
       return keyScreen();
     }
     if (area === "track") {
-      return action === "start" ? startScreen() : trackScreen();
+      return action === "start" ? startScreen() : action === "fuel" ? startFuelScreen() : trackScreen();
     }
     if (area === "drives") {
-      return id === "cost" ? tripScreen(action) : drivesScreen(action);
+      return id === "cost" ? tripScreen(action) : id === "battery" || id === "fuel" ? endScreen(action, id) : drivesScreen(action);
     }
     if (area === "quotes") {
       return id === "cost" ? tripScreen(action) : quotesScreen(action);
@@ -1435,9 +1734,10 @@
   });
   window.addEventListener("hashchange", render);
 
-  Promise.all([loadDefaults(), Drives.load().catch(() => {})]).then(() => {
+  Promise.all([loadDefaults(), Drives.load().then(() => { drivesLoaded = true; }, () => {})]).then(() => {
     setAsideDamaged();
     seed();
+    updateAverages();
     if (Drives.status().state === "interrupted") {
       history.replaceState(null, "", "#/track");
     }

@@ -19,7 +19,10 @@ window.Drives = (function () {
   // typed, Google's place IDs and the price: { from, to, fromId, toId, total }. The
   // route isn't kept, because Google's terms don't allow it.
   // It can also have a trip: what the cost estimate needs, as it was that day, so
-  // editing a car or charger later doesn't change old drives.
+  // editing a car or charger later doesn't change old drives. Its battery is the level
+  // at the start, in percent. Readings from the car make it exact: battery_end, then
+  // fuel_start and fuel_end in percent of a full tank, which holds fuel_tank_l.
+  // Its car_id says which car in the garage it was, even if that's renamed later.
 
   // ---------------------------------------------------------------- Storage
 
@@ -71,19 +74,87 @@ window.Drives = (function () {
       ["battery_kwh", "ev_range_km", "fuel_economy_l100", "gas_price"].every((key) => trip[key] > 0);
   }
 
-  // Electricity first, then gas for whatever the battery couldn't cover.
-  // Null if the drive has no battery level to work from.
+  const isPercent = (value) => Number.isFinite(value) && value >= 0 && value <= 100;
+
+  // What the car's own gauges say was used, or null without a full set of readings.
+  // A battery that gained charge on the way counts as no electricity used.
+  function used(trip) {
+    if (!isTrip(trip) || ![trip.battery_end, trip.fuel_start, trip.fuel_end].every(isPercent) ||
+      !(Number.isFinite(trip.fuel_tank_l) && trip.fuel_tank_l > 0) || trip.fuel_end > trip.fuel_start) {
+      return null;
+    }
+    return {
+      kwh: Math.max(0, trip.battery - trip.battery_end) / 100 * trip.battery_kwh,
+      litres: (trip.fuel_start - trip.fuel_end) / 100 * trip.fuel_tank_l
+    };
+  }
+
+  // Null if the drive has no battery level to work from. Measured is true if it comes
+  // from readings, and false if it's an estimate from the car's rated range.
   function cost(drive) {
     const trip = drive.trip;
     if (!isTrip(trip)) {
       return null;
     }
     const km = distance(drive) / 1000;
+    return measuredCost(trip, km) || estimatedCost(trip, km);
+  }
+
+  // The readings give the kWh and litres, but not how far each one took the car. If both
+  // were used, the distance is shared in proportion to how far each should have gone by
+  // the car's ratings. So both economies come out better or worse than rated by the same
+  // amount (fit). If only one was used, its economy is exact.
+  function measuredCost(trip, km) {
+    const amounts = used(trip);
+    if (!amounts) {
+      return null;
+    }
+    const { kwh, litres } = amounts;
+    const ratedElectricKm = kwh / trip.battery_kwh * trip.ev_range_km;
+    const ratedKm = ratedElectricKm + litres / trip.fuel_economy_l100 * 100;
+    if (!(ratedKm > 0 && km > 0)) {
+      return null; // the gauges didn't move
+    }
+    const electricKm = litres > 0 ? km * ratedElectricKm / ratedKm : km;
+    const gasKm = km - electricKm;
+    const electric = kwh * trip.kwh_price;
+    const gas = litres * trip.gas_price;
+    return {
+      measured: true,
+      electricKm, gasKm, electric, gas, kwh, litres,
+      total: electric + gas,
+      batteryLeft: trip.battery_end,
+      kmPerKwh: kwh > 0 ? electricKm / kwh : null,
+      litresPer100: litres > 0 ? litres / gasKm * 100 : null,
+      fit: km / ratedKm
+    };
+  }
+
+  // The economy over all the drives that have readings, or null if none do. It's total
+  // distance over total use, so a long drive counts for more than a short one.
+  function average(drives) {
+    const costs = drives.map(cost).filter((result) => result?.measured);
+    if (!costs.length) {
+      return null;
+    }
+    const sum = (key) => costs.reduce((total, result) => total + result[key], 0);
+    const [kwh, litres] = [sum("kwh"), sum("litres")];
+    return {
+      drives: costs.length,
+      km: sum("electricKm") + sum("gasKm"),
+      km_per_kwh: kwh > 0 ? sum("electricKm") / kwh : null,
+      litres_per_100: litres > 0 ? litres / sum("gasKm") * 100 : null
+    };
+  }
+
+  // Electricity first, then gas for whatever the battery couldn't cover.
+  function estimatedCost(trip, km) {
     const electricKm = Math.min(km, trip.ev_range_km * trip.battery / 100);
     const gasKm = km - electricKm;
     const electric = electricKm / trip.ev_range_km * trip.battery_kwh * trip.kwh_price;
     const gas = gasKm * trip.fuel_economy_l100 / 100 * trip.gas_price;
     return {
+      measured: false,
       electricKm, gasKm, electric, gas,
       total: electric + gas,
       batteryLeft: Math.max(0, trip.battery - electricKm / trip.ev_range_km * 100)
@@ -426,7 +497,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, cost, stretches,
+    load, remove, add, start, stop, setTrip, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, stretches,
     list: () => finished.filter((drive) => !drive.quote),
     quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,
