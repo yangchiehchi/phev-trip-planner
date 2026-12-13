@@ -1080,6 +1080,19 @@
     return leaflet;
   }
 
+  const POWER = {
+    electric: { name: "Electric", color: "#16883f" },
+    gas: { name: "Gas", color: "#2563eb" },
+    unknown: { name: "No estimate", color: "#5b6670" }
+  };
+
+  function mapKey(drives) {
+    const used = new Set(drives.flatMap((drive) => Drives.stretches(drive).map((part) => part.power)));
+    return h("ul", { class: "key", "aria-label": "Route colours" },
+      Object.entries(POWER).filter(([power]) => used.has(power))
+        .map(([, { name, color }]) => h("li", {}, h("i", { style: `background:${color}` }), name)));
+  }
+
   function routeMap(drives, label) {
     const box = h("div", { class: "map", role: "region", "aria-label": label });
     const message = h("p", { class: "hint", role: "status" });
@@ -1112,26 +1125,20 @@
     }).catch(() => {
       message.textContent = "The map couldn’t load. Check your connection and refresh.";
     });
-    return h("div", { class: "map-block" }, box, message);
+    return h("div", { class: "map-block" }, box, mapKey(drives), message);
   }
 
   function drawRoute(L, drive, alone) {
     const group = L.featureGroup();
-    const pieces = [[]];
-    const gaps = [];
-    drive.points.forEach((point, i) => {
-      const spot = [point[0], point[1]];
-      if (point[3] && i) {
-        gaps.push([pieces.at(-1).at(-1), spot]);
-        pieces.push([]);
-      }
-      pieces.at(-1).push(spot);
-    });
-    const line = (spots, style) => L.polyline(spots, { interactive: !alone, ...style })
+    const all = Drives.stretches(drive);
+    const line = (parts, style) => parts.length && L.polyline(parts.map((part) => part.spots), { interactive: !alone, ...style })
       .on("click", () => go(`drives/${drive.id}`)).addTo(group);
-    line(pieces, { color: "#ffffff", weight: 9, opacity: 0.9 });
-    line(pieces, { color: "#0f6b53", weight: 5, opacity: 1 });
-    line(gaps, { color: "#0f6b53", weight: 4, dashArray: "2 9" });
+    line(all.filter((part) => !part.gap), { color: "#ffffff", weight: 9, opacity: 0.9 });
+    for (const [power, { color }] of Object.entries(POWER)) {
+      const parts = all.filter((part) => part.power === power);
+      line(parts.filter((part) => !part.gap), { color, weight: 5, opacity: 1 });
+      line(parts.filter((part) => part.gap), { color, weight: 4, dashArray: "2 9" });
+    }
     if (alone) {
       const dot = (point, name, fill) => L.circleMarker([point[0], point[1]], {
         radius: 8, color: "#16211c", weight: 3, fillColor: fill, fillOpacity: 1

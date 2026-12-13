@@ -86,6 +86,45 @@ window.Drives = (function () {
     };
   }
 
+  // The route cut into stretches of one kind: { power, gap, spots }. Power is
+  // "electric" until the battery would run out, then "gas", or "unknown" if the
+  // drive has no estimate. Gap is true where GPS was lost.
+  function stretches(drive) {
+    const estimate = cost(drive);
+    const limit = estimate ? estimate.electricKm * 1000 : 0;
+    const result = [];
+    const add = (power, gap, from, to) => {
+      const last = result.at(-1);
+      if (last && last.power === power && last.gap === gap) {
+        last.spots.push(to);
+      } else {
+        result.push({ power, gap, spots: [from, to] });
+      }
+    };
+    let travelledSoFar = 0;
+    for (let i = 1; i < drive.points.length; i += 1) {
+      const from = drive.points[i - 1].slice(0, 2);
+      const to = drive.points[i].slice(0, 2);
+      const gap = drive.points[i][3] === 1;
+      const length = metres(from, to);
+      const left = limit - travelledSoFar;
+      travelledSoFar += length;
+      if (!estimate) {
+        add("unknown", gap, from, to);
+      } else if (left >= length - 0.5) {
+        add("electric", gap, from, to);
+      } else if (left <= 0.5) {
+        add("gas", gap, from, to);
+      } else {
+        const part = left / length;
+        const switchOver = [from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part];
+        add("electric", gap, from, switchOver);
+        add("gas", gap, switchOver, to);
+      }
+    }
+    return result;
+  }
+
   async function setTrip(id, trip) {
     const changed = { ...finished.find((drive) => drive.id === id), trip };
     await put(changed);
@@ -353,7 +392,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, isDrive, isTrip, distance, cost,
+    load, remove, add, start, stop, setTrip, isDrive, isTrip, distance, cost, stretches,
     list: () => finished,
     find: (id) => finished.find((drive) => drive.id === id) || null,
     status: () => ({ state, problem, signal, started: current?.started ?? null, travelled, current }),

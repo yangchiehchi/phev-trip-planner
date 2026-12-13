@@ -223,6 +223,9 @@ a { color: var(--link); }
 .map-block { margin-bottom: 1.5rem; }
 .map-block .hint { margin-top: 0.6rem; }
 .map { height: min(24rem, 60vh); border: 2px solid var(--line); border-radius: 12px; background: var(--surface); isolation: isolate; }
+.key { display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; margin: 0.7rem 0 0; padding: 0; list-style: none; font-weight: 600; }
+.key li { display: flex; align-items: center; gap: 0.5rem; }
+.key i { width: 1.8rem; height: 0.4rem; border-radius: 0.2rem; }
 a.pick { text-decoration: none; }
 .facts { margin-bottom: 1rem; border-top: 1px solid var(--line); }
 .facts div { border-bottom: 1px solid var(--line); padding: 0.75rem 0; }
