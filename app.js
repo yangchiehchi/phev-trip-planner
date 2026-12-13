@@ -1094,10 +1094,10 @@
     // Reuse a place from an earlier quote rather than looking it up again.
     const known = (text) => {
       for (const { quote } of Drives.quotes()) {
-        if (quote.fromSpot && same(quote.from, text)) {
+        if (quote.fromSpot && same(quote.from, text) && !Quote.missingNumber(text, quote.fromName)) {
           return { name: quote.fromName, spot: quote.fromSpot };
         }
-        if (quote.toSpot && same(quote.to, text)) {
+        if (quote.toSpot && same(quote.to, text) && !Quote.missingNumber(text, quote.toName)) {
           return { name: quote.toName, spot: quote.toSpot };
         }
       }

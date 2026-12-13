@@ -63,6 +63,13 @@ window.Quote = (function () {
     .replace(/,?\s*\b(?:unit|suite|apt\.?|apartment)\s*#?\s*\w+(?=,|$)|,?\s*#\s*\w+(?=,|$)/i, "")
     .trim();
 
+  // The lookup quietly answers with any spot on the street when it doesn't know the
+  // house number, which can be far off. Returns the number if it's missing from the match.
+  function missingNumber(text, name) {
+    const [, number] = withoutUnit(text).match(/^(\d+)[a-z]?\s+\S/i) || [];
+    return number && !new RegExp(`\\b${number}\\b`).test(name) ? number : null;
+  }
+
   // near: [latitude, longitude] to prefer, if known.
   async function place(text, near) {
     const key = `${text.toLowerCase()}|${near ? near.map(Math.round) : ""}`;
@@ -71,6 +78,10 @@ window.Quote = (function () {
       const match = await lookUp(text, near) || (building && building !== text ? await lookUp(building, near) : null);
       if (!match) {
         throw new QuoteError(`Couldn’t find “${text}”. Check the spelling and include the city.`);
+      }
+      const number = missingNumber(text, match.name);
+      if (number) {
+        throw new QuoteError(`Found the street for “${text}”, but not number ${number}, so the quote could be well off. Enter the nearest street corner, or a landmark close by.`);
       }
       found.set(key, match);
     }
@@ -105,5 +116,5 @@ window.Quote = (function () {
     return { points, seconds: best.duration };
   }
 
-  return { place, route, QuoteError };
+  return { place, route, missingNumber, QuoteError };
 })();
