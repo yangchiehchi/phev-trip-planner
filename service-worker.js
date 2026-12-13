@@ -6,6 +6,7 @@ const APP_SHELL = [
   "./styles.css?v=2",
   "./app.js?v=2",
   "./drives.js",
+  "./examples.js",
   "./vendor/leaflet/leaflet.js",
   "./vendor/leaflet/leaflet.css",
   "./manifest.webmanifest",

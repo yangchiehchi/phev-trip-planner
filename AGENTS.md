@@ -11,6 +11,7 @@ This repository contains a small Bash-based EV charging versus gas cost calculat
 
 - `index.html`, `app.js` and `styles.css` are the web version: a three-question quiz, then the answer. Show one question per screen and keep extra numbers under "More details".
 - `drives.js` records and stores GPS drives, with no page code in it. `app.js` draws the Track and Results screens.
+- `examples.js` has made-up drives for the Results tab, shown only until a real one is recorded.
 - `vendor/leaflet/` is an unmodified copy of Leaflet 1.9.4 (minus the source map link), for the maps. Don't edit it.
 - `service-worker.js` keeps copies for offline use. If you rename a file or change its `?v=` number, update `APP_SHELL` there too.
 

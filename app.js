@@ -862,8 +862,12 @@
     ];
   }
 
+  // Examples stand in until there's a real drive. They are never saved or exported.
+  const examples = () => Drives.list().length ? [] : (window.EXAMPLE_DRIVES || []);
+  const findDrive = (id) => Drives.find(id) || examples().find((drive) => drive.id === id) || null;
+
   // Asked before each drive, and again if you correct a drive afterwards.
-  function tripForm({ trip, battery, submit, onsave }) {
+  function tripForm({ trip, battery, submit, onsave, remember = true }) {
     const cars = list(GARAGE_KEY);
     const chargers = list(CHARGERS_KEY);
     const used = read(TRIP_KEY) || {};
@@ -892,7 +896,9 @@
       }
       const chosenCar = cars.find((item) => item.id === form.elements.trip_car.value);
       const chosenCharger = chargers.find((item) => item.id === form.elements.trip_charger.value);
-      write(TRIP_KEY, { carId: chosenCar.id, chargerId: chosenCharger.id });
+      if (remember) {
+        write(TRIP_KEY, { carId: chosenCar.id, chargerId: chosenCharger.id });
+      }
       if (!trip) {
         write(GAS_PRICE_KEY, values.gas_price);
       }
@@ -953,7 +959,7 @@
   }
 
   function tripScreen(id) {
-    const drive = Drives.find(id);
+    const drive = findDrive(id);
     if (!drive) {
       return null;
     }
@@ -962,7 +968,12 @@
       backLink(`drives/${id}`),
       title("What did this drive cost?"),
       canEstimate()
-        ? tripForm({ trip, battery: trip?.battery, submit: "Save", onsave: async (changed) => {
+        ? tripForm({ trip, battery: trip?.battery, submit: "Save", remember: !drive.route, onsave: async (changed) => {
+          if (drive.route) {
+            drive.trip = changed; // an example: only until the page closes
+            go(`drives/${id}`);
+            return;
+          }
           try {
             await Drives.setTrip(id, changed);
             go(`drives/${id}`);
@@ -993,9 +1004,9 @@
   }
 
   function drivesScreen(id) {
-    const drives = Drives.list();
+    const drives = Drives.list().length ? Drives.list() : examples();
     if (id) {
-      const drive = Drives.find(id);
+      const drive = findDrive(id);
       if (!drive) {
         return null;
       }
@@ -1006,6 +1017,7 @@
         h("a", { class: "back", href: "#/drives" }, "All drives"),
         title(driveDate(drive)),
         notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+        drive.route ? h("p", { class: "notice" }, `This is an example, not a real drive: ${drive.route}.`) : null,
         routeMap([drive], `Map of your drive on ${driveDate(drive)}`),
         h("dl", { class: "facts" },
           fact("Distance", distanceText(metres)),
@@ -1015,7 +1027,7 @@
           ? h("p", { class: "hint" }, "GPS was lost along the dashed part, so it’s drawn and measured as a straight line.")
           : null,
         costBlock(drive, fact),
-        h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
+        drive.route ? null : h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
           if (!confirm("Delete this drive?")) {
             return;
           }
@@ -1036,8 +1048,12 @@
       ];
     }
     return [
-      title("Your drives"),
-      routeMap(drives, "Map of all your drives"),
+      title(drives[0].route ? "Example drives" : "Your drives"),
+      drives[0].route
+        ? h("p", { class: "notice" }, "These are made up, to show how your drives will look. They disappear once you ",
+          h("a", { href: "#/track" }, "record one"), ".")
+        : null,
+      routeMap(drives, drives[0].route ? "Map of the example drives" : "Map of all your drives"),
       h("ul", { class: "choices" }, drives.map((drive) => h("li", { class: "choice" },
         h("a", { class: "pick", href: `#/drives/${drive.id}` },
           h("strong", {}, driveDate(drive)),
