@@ -200,17 +200,11 @@
       points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null,
       trip: Drives.isTrip(item?.trip) ? copyTrip(item.trip) : null
     });
-    const copyText = (value) => typeof value === "string" ? value.slice(0, 300) : null;
     const drives = savedDrives.map(copyDrive).filter(Drives.isDrive);
-    const quotes = savedQuotes.map((item) => ({
+    const quotes = savedQuotes.filter(Drives.isQuote).map((item) => Drives.slimQuote({
       ...copyDrive(item),
-      quote: {
-        from: copyText(item?.quote?.from),
-        to: copyText(item?.quote?.to),
-        fromName: copyText(item?.quote?.fromName),
-        toName: copyText(item?.quote?.toName)
-      }
-    })).filter((item) => Drives.isQuote(item) && item.trip);
+      quote: { ...item.quote, from: item.quote.from.slice(0, 200), to: item.quote.to.slice(0, 200) }
+    }));
     if (!cars.length && !chargers.length && !drives.length && !quotes.length) {
       return { error: "There are no usable cars, chargers, drives or quotes in that file." };
     }
@@ -322,7 +316,6 @@
   const backupLink = document.getElementById("backupLink");
   const tabs = document.querySelectorAll(".tabs a");
   const liveDot = document.getElementById("liveDot");
-  let map = null; // the map on screen, if any
   let updateTrack = null; // refreshes the numbers while recording
   let ticking = 0;
   let lastBattery = null; // so it isn't asked twice if recording couldn't start
@@ -1076,46 +1069,34 @@
               }
             } catch (error) {
               status.className = "notice warning";
-              status.textContent = error instanceof Quote.QuoteError ? error.message : "Something went wrong. Please try again.";
+              status.textContent = GoogleMaps.explain(error).message;
             }
           }
         })
         : needsSetup(),
       status,
-      h("p", { class: "hint" }, "The two addresses are sent to free ",
-        h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap"),
-        " and ", h("a", { href: "https://project-osrm.org/", target: "_blank", rel: "noopener" }, "OSRM"),
-        " services to find the route. For more privacy, enter a nearby street corner or landmark.")
+      h("p", { class: "hint" }, "The two addresses are sent to Google Maps to find the route. Google’s ",
+        h("a", { href: "https://maps.google.com/help/terms_maps/", target: "_blank", rel: "noopener" }, "terms"),
+        " and ", h("a", { href: "https://policies.google.com/privacy", target: "_blank", rel: "noopener" }, "privacy policy"),
+        " apply.")
     ];
   }
 
+  const routesFound = new Map(); // Google's answers, for this visit only
+
   async function makeQuote(from, to, trip) {
-    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    // Reuse a place from an earlier quote rather than looking it up again.
-    const known = (text) => {
-      for (const { quote } of Drives.quotes()) {
-        if (quote.fromSpot && same(quote.from, text) && !Quote.missingNumber(text, quote.fromName)) {
-          return { name: quote.fromName, spot: quote.fromSpot };
-        }
-        if (quote.toSpot && same(quote.to, text) && !Quote.missingNumber(text, quote.toName)) {
-          return { name: quote.toName, spot: quote.toSpot };
-        }
-      }
-      return null;
-    };
-    const start = known(from) || await Quote.place(from, Drives.quotes()[0]?.points[0].slice(0, 2));
-    const end = known(to) || await Quote.place(to, start.spot);
-    const { points, seconds } = await Quote.route(start.spot, end.spot);
+    const answer = await GoogleMaps.directions({ from, to });
     const now = Date.now();
     const record = {
-      id: newId(), started: now, ended: now + seconds * 1000, points, trip,
-      quote: { from, to, fromName: start.name, toName: end.name, fromSpot: start.spot, toSpot: end.spot }
+      id: newId(), started: now, ended: now, points: [], trip,
+      quote: { from, to, fromId: answer.start.id, toId: answer.end.id, total: Drives.cost({ points: answer.points, trip }).total }
     };
     try {
       await Drives.add([record]);
     } catch (_error) {
-      throw new Quote.QuoteError("Your browser couldn’t save the quote. Free up some space, then try again.");
+      throw new GoogleMaps.MapsError("Your browser couldn’t save the quote. Free up some space, then try again.");
     }
+    routesFound.set(record.id, answer);
     notice = "Saved under Results, in Quotes.";
     return record;
   }
@@ -1134,15 +1115,25 @@
           ? h("ul", { class: "choices" }, quotes.map((item) => h("li", { class: "choice" },
             h("a", { class: "pick", href: `#/quotes/${item.id}` },
               h("strong", {}, `${item.quote.from} to ${item.quote.to}`),
-              h("span", {}, `${costText(item)}, ${distanceText(Drives.distance(item))}, quoted ${driveDate(item)}`)))))
+              h("span", {}, `${item.quote.total === null ? "" : `about ${money(item.quote.total)}, `}quoted ${driveDate(item)}`)))))
           : h("p", { class: "empty" }, "No quotes yet."),
         h("a", { class: "add", href: "#/quote" }, "Get a quote")
       ];
     }
-    const item = Drives.quotes().find((other) => other.id === id);
-    const cost = item && Drives.cost(item);
-    if (!cost) {
+    const saved = Drives.quotes().find((other) => other.id === id);
+    if (!saved) {
       return null;
+    }
+    const answer = routesFound.get(id);
+    if (!answer) {
+      return routeLoading(saved);
+    }
+    const item = { ...saved, points: answer.points, ended: saved.started + answer.ms };
+    const cost = Drives.cost(item);
+    const before = saved.quote.total;
+    const changed = before !== null && money(before) !== money(cost.total);
+    if (before === null || changed) {
+      Drives.setQuote(id, { total: cost.total }).catch(() => {});
     }
     const ferry = Drives.ferryDistance(item);
     const block = routeMap([item], `Map from ${item.quote.from} to ${item.quote.to}`);
@@ -1153,18 +1144,45 @@
       h("div", { class: `sign quote ${cost.gasKm > cost.electricKm ? "gas" : ""}` },
         title(money(cost.total)),
         h("p", {}, `${item.quote.from} to ${item.quote.to}`),
-        h("p", {}, `${distanceText(Drives.distance(item))}, about ${driveTime(item)} without traffic`)),
+        h("p", {}, `${distanceText(Drives.distance(item))}, about ${driveTime(item)} in current traffic`)),
+      changed ? h("p", { class: "hint after-sign" }, `It was ${money(before)} last time. Google may have picked a different route.`) : null,
       block,
       ferry ? h("p", { class: "hint" }, `Includes a ${distanceText(ferry)} ferry crossing. The fare isn’t in the price.`) : null,
       costBlock(item),
       h("dl", { class: "place" },
-        h("div", {}, h("dt", {}, "From"), h("dd", {}, item.quote.fromName)),
-        h("div", {}, h("dt", {}, "To"), h("dd", {}, item.quote.toName))),
+        h("div", {}, h("dt", {}, "From"), h("dd", {}, answer.start.address)),
+        h("div", {}, h("dt", {}, "To"), h("dd", {}, answer.end.address))),
       h("p", { class: "hint" }, "Wrong place? ",
         h("a", { href: "#/quote", onclick: () => {
           Object.assign(lastQuote, { from: item.quote.from, to: item.quote.to, battery: item.trip.battery });
         } }, "Ask again"), " with a fuller address."),
       deleteButton(item)
+    ];
+  }
+
+  // A saved quote being opened: ask Google for its route again.
+  function routeLoading(saved) {
+    const { id, quote } = saved;
+    const status = h("p", { class: "signal", role: "status" }, "Getting the route…");
+    const retry = h("div", { hidden: true }, h("button", { type: "button", onclick: () => render() }, "Try again"));
+    GoogleMaps.directions(quote).then((answer) => {
+      routesFound.set(id, answer);
+      Drives.setQuote(id, { fromId: answer.start.id, toId: answer.end.id }).catch(() => {});
+      if (status.isConnected) {
+        render();
+      }
+    }).catch((error) => {
+      status.className = "notice warning";
+      status.textContent = GoogleMaps.explain(error).message;
+      retry.hidden = false;
+    });
+    return [
+      h("a", { class: "back", href: "#/quotes" }, "All quotes"),
+      title(`${quote.from} to ${quote.to}`),
+      quote.total === null ? null : h("p", {}, `You were quoted about ${money(quote.total)} on ${driveDate(saved)}.`),
+      status,
+      retry,
+      deleteButton(saved)
     ];
   }
 
@@ -1217,25 +1235,6 @@
     ];
   }
 
-  // The map library is only loaded when there's a map to show.
-  let leaflet = null;
-  function loadLeaflet() {
-    leaflet ??= new Promise((resolve, reject) => {
-      const script = h("script", { src: "vendor/leaflet/leaflet.js", onload: resolve, onerror: reject });
-      const style = h("link", { rel: "stylesheet", href: "vendor/leaflet/leaflet.css" });
-      const styled = new Promise((done) => {
-        style.addEventListener("load", done);
-        style.addEventListener("error", done);
-      });
-      document.head.prepend(style); // before styles.css, so ours wins
-      styled.then(() => document.head.append(script));
-    }).catch((error) => {
-      leaflet = null;
-      throw error;
-    });
-    return leaflet;
-  }
-
   const POWER = {
     electric: { name: "Electric", color: "#16883f" },
     gas: { name: "Gas", color: "#2563eb" },
@@ -1253,57 +1252,29 @@
   function routeMap(drives, label) {
     const box = h("div", { class: "map", role: "region", "aria-label": label });
     const message = h("p", { class: "hint", role: "status" });
-    loadLeaflet().then(() => {
-      if (!box.isConnected) {
-        return; // moved to another screen before the map was ready
-      }
-      const L = window.L;
-      map = L.map(box);
-      map.attributionControl.setPrefix("<a href=\"https://leafletjs.com\" target=\"_blank\" rel=\"noopener\">Leaflet</a>");
-      let anyTile = false;
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "© <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">OpenStreetMap</a> contributors"
-      }).on("tileload", () => {
-        anyTile = true;
-        message.textContent = "";
-      }).on("tileerror", () => {
-        if (!anyTile) {
-          message.textContent = "The map background couldn’t load, so only your route is shown.";
-        }
-      }).addTo(map);
-
-      const routes = L.featureGroup();
-      for (const drive of drives) {
-        drawRoute(L, drive, drives.length === 1).addTo(routes);
-      }
-      map.fitBounds(routes.getBounds(), { padding: [28, 28], maxZoom: 17 });
-      routes.addTo(map);
-    }).catch(() => {
-      message.textContent = "The map couldn’t load. Check your connection and refresh.";
+    const alone = drives.length === 1;
+    const lines = drives.flatMap((drive) => {
+      const parts = Drives.stretches(drive);
+      const onclick = alone ? null : () => go(`drives/${drive.id}`);
+      return [
+        ...parts.filter((part) => !part.gap).map(({ spots }) => ({ spots, color: "#ffffff", width: 9, onclick })),
+        ...parts.map(({ spots, power, gap }) => ({ spots, color: POWER[power].color, width: 5, dashed: gap, onclick }))
+      ];
     });
+    const [first] = drives;
+    const marks = alone
+      ? [
+        { spot: first.points[0], text: first.quote ? "From" : "Start", color: "#ffffff" },
+        { spot: first.points.at(-1), text: first.quote ? "To" : "Stop", color: "#f0c040" }
+      ]
+      : [];
+    const fail = (text) => {
+      box.hidden = true;
+      message.textContent = text;
+    };
+    GoogleMaps.whenRefused(fail);
+    GoogleMaps.draw(box, lines, marks).catch((error) => fail(GoogleMaps.explain(error).message));
     return h("div", { class: "map-block" }, box, mapKey(drives), message);
-  }
-
-  function drawRoute(L, drive, alone) {
-    const group = L.featureGroup();
-    const all = Drives.stretches(drive);
-    const line = (parts, style) => parts.length && L.polyline(parts.map((part) => part.spots), { interactive: !alone, ...style })
-      .on("click", () => go(`drives/${drive.id}`)).addTo(group);
-    line(all.filter((part) => !part.gap), { color: "#ffffff", weight: 9, opacity: 0.9 });
-    for (const [power, { color }] of Object.entries(POWER)) {
-      const parts = all.filter((part) => part.power === power);
-      line(parts.filter((part) => !part.gap), { color, weight: 5, opacity: 1 });
-      line(parts.filter((part) => part.gap), { color, weight: 4, dashArray: "2 9" });
-    }
-    if (alone) {
-      const dot = (point, name, fill) => L.circleMarker([point[0], point[1]], {
-        radius: 8, color: "#16211c", weight: 3, fillColor: fill, fillOpacity: 1
-      }).bindTooltip(name, { permanent: true, direction: "top", offset: [0, -8] }).addTo(group);
-      dot(drive.points[0], drive.quote ? "From" : "Start", "#ffffff");
-      dot(drive.points.at(-1), drive.quote ? "To" : "Stop", "#f0c040");
-    }
-    return group;
   }
 
   function startOver() {
@@ -1365,8 +1336,6 @@
   function render() {
     clearInterval(ticking);
     updateTrack = null;
-    map?.remove();
-    map = null;
     const path = location.hash.replace(/^#\//, "");
     const screen = screenFor(path);
     markTab(screen ? path : "car");

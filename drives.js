@@ -15,7 +15,9 @@ window.Drives = (function () {
   // while recording. Each point is [latitude, longitude, seconds since the start],
   // with a fourth value of 1 if the route before it is missing.
   // A fourth value of 2 means that stretch was on a ferry (quotes only).
-  // A quote is kept the same way, with quote: { from, to, fromName, toName }.
+  // A quote is { id, started, ended, points: [], trip, quote }. Its quote is what was
+  // typed, Google's place IDs and the price: { from, to, fromId, toId, total }. The
+  // route isn't kept, because Google's terms don't allow it.
   // It can also have a trip: what the cost estimate needs, as it was that day, so
   // editing a car or charger later doesn't change old drives.
 
@@ -131,8 +133,15 @@ window.Drives = (function () {
     return result;
   }
 
-  async function setTrip(id, trip) {
-    const changed = { ...finished.find((drive) => drive.id === id), trip };
+  const setTrip = (id, trip) => update(id, (drive) => ({
+    ...drive, trip, ...(drive.quote && { quote: { ...drive.quote, total: null } }) // worked out again when opened
+  }));
+
+  // What Google said this time: its place IDs and the price.
+  const setQuote = (id, changes) => update(id, (drive) => ({ ...drive, quote: { ...drive.quote, ...changes } }));
+
+  async function update(id, change) {
+    const changed = change(finished.find((drive) => drive.id === id));
     await put(changed);
     finished = finished.map((drive) => drive.id === id ? changed : drive);
   }
@@ -141,7 +150,8 @@ window.Drives = (function () {
 
   async function load() {
     const all = await inStore("readonly", (store) => store.getAll());
-    finished = all.filter(isDrive).sort(newestFirst);
+    finished = all.filter((record) => record.quote ? isQuote(record) : isDrive(record))
+      .map((record) => record.quote ? slimQuote(record) : record).sort(newestFirst);
     const open = all.find((drive) => drive.ended === null && Array.isArray(drive.points) && drive.points.every(isPoint));
     if (!open || await recordingElsewhere()) {
       return;
@@ -155,9 +165,20 @@ window.Drives = (function () {
   }
 
   function isQuote(record) {
-    return isDrive(record) && Boolean(record.quote) &&
-      ["from", "to", "fromName", "toName"].every((key) => typeof record.quote[key] === "string");
+    return Boolean(record?.quote) && typeof record.id === "string" && Number.isFinite(record.started) && isTrip(record.trip) &&
+      ["from", "to"].every((key) => typeof record.quote[key] === "string" && record.quote[key] !== "");
   }
+
+  // Only what may be kept, whatever else the record came with.
+  const slimQuote = ({ id, started, trip, quote: { from, to, fromId, toId, total } }) => ({
+    id, started, ended: started, points: [], trip,
+    quote: {
+      from, to,
+      fromId: typeof fromId === "string" ? fromId : null,
+      toId: typeof toId === "string" ? toId : null,
+      total: Number.isFinite(total) && total >= 0 ? total : null
+    }
+  });
 
   async function remove(id) {
     await erase(id);
@@ -405,7 +426,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, isDrive, isQuote, isTrip, distance, ferryDistance, cost, stretches,
+    load, remove, add, start, stop, setTrip, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, cost, stretches,
     list: () => finished.filter((drive) => !drive.quote),
     quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,
