@@ -1,7 +1,7 @@
 {
-  "name": "EV vs Gas Calculator",
-  "short_name": "EV vs Gas",
-  "description": "Compare EV charging cost with gas cost.",
+  "name": "PHEV Trip Planner",
+  "short_name": "Trip Planner",
+  "description": "Plan and track trips in a plug-in hybrid, and see what they cost.",
   "start_url": "./",
   "scope": ".",
   "display": "standalone",

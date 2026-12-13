@@ -1,4 +1,6 @@
-# EV vs Gas Calculator
+# PHEV Trip Planner
+
+Live page: https://yangchiehchi.github.io/phev-trip-planner/
 
 This repository includes the original Bash calculator and a static PWA version that can be hosted on GitHub Pages.
 

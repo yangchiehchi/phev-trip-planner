@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This repository contains a small Bash-based EV charging versus gas cost calculator.
+PHEV Trip Planner (formerly EV_GAS_COMPARE): a web page for planning, tracking and pricing trips in a plug-in hybrid, plus the original Bash calculator. Storage names starting `evGas` and the `ev-gas-calculator` tag in export files keep the old name on purpose: changing them would lose people's saved data.
 
 - `ev_gas_compare.sh` is the interactive CLI application.
 - `ev_gas_defaults.conf` stores startup defaults, including gas price, fuel economy, battery size, EV range, charger speed, and billing mode.

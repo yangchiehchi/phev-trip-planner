@@ -143,7 +143,7 @@
 
   // ---------------------------------------------------------------- Backup file
 
-  const BACKUP_APP = "ev-gas-calculator";
+  const BACKUP_APP = "ev-gas-calculator"; // the old name: keep it, or older export files stop importing
 
   function backupText() {
     return JSON.stringify({
@@ -171,7 +171,7 @@
       // Handled by the check below.
     }
     if (!data || data.app !== BACKUP_APP || !Array.isArray(data.cars) || !Array.isArray(data.chargers)) {
-      return { error: "That file wasn’t exported from this calculator, or it’s damaged." };
+      return { error: "That file wasn’t exported from this page, or it’s damaged." };
     }
     if (data.version !== 1) {
       return { error: "That file was made by a newer version. Refresh this page and try again." };
@@ -506,7 +506,7 @@
       const now = new Date();
       const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
       const url = URL.createObjectURL(new Blob([backupText()], { type: "application/json" }));
-      const link = h("a", { href: url, download: `charge-or-gas-backup-${day}.json` });
+      const link = h("a", { href: url, download: `phev-trip-planner-backup-${day}.json` });
       document.body.append(link);
       link.click();
       link.remove();
@@ -522,7 +522,7 @@
       let backup;
       try {
         backup = file.size > 50000000
-          ? { error: "That file is too big to be from this calculator." }
+          ? { error: "That file is too big to be from this page." }
           : readBackup(await file.text());
       } catch (_error) {
         backup = { error: "That file couldn’t be opened." };

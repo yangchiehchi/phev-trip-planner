@@ -1,6 +1,6 @@
 // Always try the network first, so updates show up right away.
 // The saved copies are only used when offline.
-const CACHE_NAME = "ev-gas-calculator-v5";
+const CACHE_NAME = "ev-gas-calculator-v6";
 const APP_SHELL = [
   "./",
   "./styles.css?v=2",
