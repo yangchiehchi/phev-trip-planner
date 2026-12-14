@@ -180,6 +180,7 @@
     });
   }
 
+  const DRIVE_NAME_LENGTH = 60;
   const isId = (id) => typeof id === "string" && /^[a-z0-9]{8,40}$/.test(id);
   const READINGS = ["battery_end", "fuel_start", "fuel_end", "fuel_tank_l"]; // not on every trip
 
@@ -230,7 +231,8 @@
       started: item?.started,
       ended: item?.ended,
       points: Array.isArray(item?.points) ? item.points.map((point) => Array.isArray(point) ? point.slice(0, 4) : null) : null,
-      trip: Drives.isTrip(item?.trip) ? copyTrip(item.trip) : null
+      trip: Drives.isTrip(item?.trip) ? copyTrip(item.trip) : null,
+      ...(typeof item?.name === "string" && item.name.trim() ? { name: item.name.trim().slice(0, DRIVE_NAME_LENGTH) } : {})
     });
     const drives = savedDrives.map(copyDrive).filter(Drives.isDrive);
     const quotes = savedQuotes.filter(Drives.isQuote).map((item) => Drives.slimQuote({
@@ -934,6 +936,8 @@
     return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
   }
 
+  const driveTitle = (drive) => drive.name || driveDate(drive);
+
   function clockText(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
     const two = (n) => String(n).padStart(2, "0");
@@ -1276,6 +1280,37 @@
     ];
   }
 
+  function nameScreen(id) {
+    const drive = findDrive(id);
+    if (!drive || drive.quote) {
+      return null;
+    }
+    const page = `drives/${id}`;
+    const form = h("form", { novalidate: true, onsubmit: async (event) => {
+      event.preventDefault();
+      const name = form.elements.name.value.trim();
+      if (drive.route) {
+        drive.name = name; // an example: only until the page closes
+        go(page);
+        return;
+      }
+      try {
+        await Drives.setName(id, name);
+        go(page);
+      } catch (_error) {
+        alert("Your browser couldn’t save it. Please try again.");
+      }
+    } },
+    textField({ key: "name", label: "Name", hint: "Leave it empty to show only the date", value: drive.name, longest: DRIVE_NAME_LENGTH }),
+    h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")));
+    return [
+      backLink(page),
+      title(drive.name ? "Rename this drive" : "Name this drive"),
+      h("p", {}, driveDate(drive)),
+      form
+    ];
+  }
+
   const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
 
   function costBlock(drive) {
@@ -1552,10 +1587,12 @@
       const hours = (drive.ended - drive.started) / 3600000;
       return [
         h("a", { class: "back", href: "#/drives" }, "All drives"),
-        title(driveDate(drive)),
+        title(driveTitle(drive)),
+        h("p", { class: "drive-name" }, drive.name ? `${driveDate(drive)}. ` : null,
+          h("a", { href: `#/drives/${id}/name` }, drive.name ? "Rename" : "Name this drive")),
         notice ? h("p", { class: "notice", role: "status" }, notice) : null,
         drive.route ? h("p", { class: "notice" }, `This is an example, not a real drive: ${drive.route}.`) : null,
-        routeMap([drive], `Map of your drive on ${driveDate(drive)}`),
+        routeMap([drive], drive.name ? `Map of ${drive.name}` : `Map of your drive on ${driveDate(drive)}`),
         h("dl", { class: "facts" },
           fact("Distance", distanceText(metres)),
           fact("Time", driveTime(drive)),
@@ -1585,7 +1622,8 @@
       routeMap(drives, drives[0].route ? "Map of the example drives" : "Map of all your drives"),
       h("ul", { class: "choices" }, drives.map((drive) => h("li", { class: "choice" },
         h("a", { class: "pick", href: `#/drives/${drive.id}` },
-          h("strong", {}, driveDate(drive)),
+          h("strong", {}, driveTitle(drive)),
+          drive.name ? h("span", {}, driveDate(drive)) : null,
           h("span", {}, [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", "))))))
     ];
   }
@@ -1664,7 +1702,7 @@
       return action === "start" ? startScreen() : action === "fuel" ? startFuelScreen() : trackScreen();
     }
     if (area === "drives") {
-      return id === "cost" ? tripScreen(action) : id === "battery" || id === "fuel" ? endScreen(action, id) : drivesScreen(action);
+      return id === "cost" ? tripScreen(action) : id === "name" ? nameScreen(action) : id === "battery" || id === "fuel" ? endScreen(action, id) : drivesScreen(action);
     }
     if (area === "quotes") {
       return id === "cost" ? tripScreen(action) : quotesScreen(action);

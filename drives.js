@@ -15,6 +15,7 @@ window.Drives = (function () {
   // while recording. Each point is [latitude, longitude, seconds since the start],
   // with a fourth value of 1 if the route before it is missing.
   // A fourth value of 2 means that stretch was on a ferry (quotes only).
+  // A drive has a name only if it was given one.
   // A quote is { id, started, ended, points: [], trip, quote }. Its quote is what was
   // typed, Google's place IDs and the price: { from, to, fromId, toId, total }. The
   // route isn't kept, because Google's terms don't allow it.
@@ -207,6 +208,9 @@ window.Drives = (function () {
   const setTrip = (id, trip) => update(id, (drive) => ({
     ...drive, trip, ...(drive.quote && { quote: { ...drive.quote, total: null } }) // worked out again when opened
   }));
+
+  // An empty name takes it away again.
+  const setName = (id, name) => update(id, ({ name: _old, ...drive }) => name ? { ...drive, name } : drive);
 
   // What Google said this time: its place IDs and the price.
   const setQuote = (id, changes) => update(id, (drive) => ({ ...drive, quote: { ...drive.quote, ...changes } }));
@@ -497,7 +501,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, stretches,
+    load, remove, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, stretches,
     list: () => finished.filter((drive) => !drive.quote),
     quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,

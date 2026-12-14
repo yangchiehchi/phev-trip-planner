@@ -288,6 +288,8 @@ form + :is(.notice, .signal):not(:empty) { margin-top: 1.25rem; }
 }
 
 a.pick { text-decoration: none; }
+h1:has(+ .drive-name) { margin-bottom: 0.5rem; overflow-wrap: anywhere; }
+.drive-name { margin: 0 0 1.5rem; }
 .facts { margin-bottom: 1rem; border-top: 1px solid var(--line); }
 .facts div { border-bottom: 1px solid var(--line); padding: 0.75rem 0; }
 .facts dd { font-weight: 600; }
