@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" font-family="-apple-system, system-ui, Roboto, sans-serif">
+<style>.t{font-size:13px;fill:#000}.s{font-size:11px;fill:#6c6c70}.b{font-weight:600}.tint{fill:#0a7d5e}.ring{fill:none;stroke:#0a7d5e;stroke-width:3}.tap{fill:#0a7d5e;fill-opacity:.22;stroke:#0a7d5e;stroke-width:2}.n{font-size:12px;font-weight:700;fill:#fff;text-anchor:middle}</style>
+<rect x="6" y="6" width="288" height="388" rx="44" fill="#1c1c1e"/>
+<clipPath id="screen"><rect x="14" y="14" width="272" height="372" rx="37"/></clipPath>
+<g clip-path="url(#screen)">
+<rect x="14" y="14" width="272" height="372" fill="#f2f2f7"/>
+<rect x="34" y="62" width="150" height="16" rx="4" fill="#000" opacity=".85"/>
+<rect x="34" y="94" width="232" height="70" rx="16" fill="#fff"/>
+<rect x="50" y="110" width="90" height="9" rx="3" fill="#c7c7cc"/><rect x="50" y="138" width="130" height="9" rx="3" fill="#c7c7cc"/>
+<rect x="34" y="176" width="232" height="44" rx="22" fill="#0a7d5e"/>
+<rect x="14" y="14" width="272" height="372" fill="#000" opacity=".25"/>
+<rect x="14" y="88" width="272" height="310" rx="22" fill="#f2f2f7"/>
+<rect x="30" y="104" width="36" height="36" rx="7.92" fill="#0f6b53"/>
+<rect x="37.2" y="111.2" width="21.599999999999998" height="21.599999999999998" rx="3.96" fill="none" stroke="#fff" stroke-width="2.16"/>
+<rect x="40.8" y="121.28" width="14.4" height="2.16" fill="#f0c040"/>
+<text x="76" y="119" class="t b">PHEV Trip Planner</text><text x="76" y="134" class="s">yangchiehchi.github.io</text>
+<circle cx="52" cy="176" r="20" fill="#0a84ff"/><circle cx="104" cy="176" r="20" fill="#34c759"/><circle cx="156" cy="176" r="20" fill="#5ac8fa"/><circle cx="208" cy="176" r="20" fill="#ff9500"/><circle cx="260" cy="176" r="20" fill="#c7c7cc"/>
+<rect x="26" y="212" width="248" height="158" rx="16" fill="#fff"/>
+<text x="40" y="238" class="t">Copy</text><rect x="40" y="250" width="234" height="1" fill="#e5e5ea"/>
+<text x="40" y="270" class="t">Add to Reading List</text><rect x="40" y="282" width="234" height="1" fill="#e5e5ea"/>
+<text x="40" y="302" class="t">Add Bookmark</text><rect x="40" y="314" width="234" height="1" fill="#e5e5ea"/>
+<text x="40" y="340" class="t b">Add to Home Screen</text>
+<rect x="246" y="327" width="16" height="16" rx="4" fill="none" stroke="#000" stroke-width="1.6"/><path d="M254 331v8M250 335h8" stroke="#000" stroke-width="1.6"/>
+<rect x="30" y="318" width="240" height="38" rx="12" class="ring"/>
+<circle cx="30" cy="318" r="11" fill="#0a7d5e"/><text x="30" y="322" class="n">3</text>
+</g>
+</svg>

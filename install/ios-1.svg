@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" font-family="-apple-system, system-ui, Roboto, sans-serif">
+<style>.t{font-size:13px;fill:#000}.s{font-size:11px;fill:#6c6c70}.b{font-weight:600}.tint{fill:#0a7d5e}.ring{fill:none;stroke:#0a7d5e;stroke-width:3}.tap{fill:#0a7d5e;fill-opacity:.22;stroke:#0a7d5e;stroke-width:2}.n{font-size:12px;font-weight:700;fill:#fff;text-anchor:middle}</style>
+<rect x="6" y="6" width="288" height="388" rx="44" fill="#1c1c1e"/>
+<clipPath id="screen"><rect x="14" y="14" width="272" height="372" rx="37"/></clipPath>
+<g clip-path="url(#screen)">
+<rect x="14" y="14" width="272" height="372" fill="#f2f2f7"/>
+<rect x="34" y="62" width="150" height="16" rx="4" fill="#000" opacity=".85"/>
+<rect x="34" y="94" width="232" height="70" rx="16" fill="#fff"/>
+<rect x="50" y="110" width="90" height="9" rx="3" fill="#c7c7cc"/><rect x="50" y="138" width="130" height="9" rx="3" fill="#c7c7cc"/>
+<rect x="34" y="176" width="232" height="44" rx="22" fill="#0a7d5e"/>
+<rect x="14" y="250" width="272" height="136" fill="#000" opacity=".08"/>
+<rect x="128" y="186" width="146" height="132" rx="18" fill="#fff" stroke="#00000014"/>
+<text x="146" y="214" class="t b">Share</text><path d="M252 202v14M246 207l6-6 6 6M245 211h-2v9h18v-9h-2" fill="none" stroke="#000" stroke-width="1.6"/>
+<rect x="136" y="226" width="130" height="1" fill="#e5e5ea"/>
+<text x="146" y="250" class="t">Add to Bookmarks</text>
+<text x="146" y="280" class="t">Add to Favorites</text>
+<text x="146" y="306" class="t">Find on Page</text>
+<rect x="132" y="192" width="138" height="30" rx="12" class="ring"/>
+<circle cx="118" cy="207" r="11" fill="#0a7d5e"/><text x="118" y="211" class="n">2</text>
+<rect x="26" y="336" width="196" height="38" rx="19" fill="#fff" stroke="#00000014"/>
+<text x="124" y="359" class="s" text-anchor="middle">yangchiehchi.github.io</text>
+<circle cx="250" cy="355" r="19" fill="#fff" stroke="#00000014"/>
+<circle cx="243" cy="355" r="2" fill="#000"/><circle cx="250" cy="355" r="2" fill="#000"/><circle cx="257" cy="355" r="2" fill="#000"/>
+<circle cx="250" cy="355" r="23" class="ring"/>
+<circle cx="224" cy="330" r="11" fill="#0a7d5e"/><text x="224" y="334" class="n">1</text>
+</g>
+</svg>

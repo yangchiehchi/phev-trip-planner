@@ -148,6 +148,27 @@ window.Drives = (function () {
     };
   }
 
+  // What a set of drives used and cost in all, from readings where a drive has them and
+  // estimates where it doesn't. Null if none of them has a cost.
+  function totals(drives) {
+    const costs = drives.map(cost).filter(Boolean);
+    if (!costs.length) {
+      return null;
+    }
+    const sum = (key) => costs.reduce((total, result) => total + result[key], 0);
+    const [litres, gasKm] = [sum("litres"), sum("gasKm")];
+    return {
+      drives: costs.length,
+      measured: costs.filter((result) => result.measured).length,
+      km: sum("electricKm") + gasKm,
+      kwh: sum("kwh"),
+      electric: sum("electric"),
+      litres,
+      gas: sum("gas"),
+      litres_per_100: litres > 0 && gasKm > 0 ? litres / gasKm * 100 : null
+    };
+  }
+
   // Electricity first, then gas for whatever the battery couldn't cover.
   function estimatedCost(trip, km) {
     const electricKm = Math.min(km, trip.ev_range_km * trip.battery / 100);
@@ -157,6 +178,8 @@ window.Drives = (function () {
     return {
       measured: false,
       electricKm, gasKm, electric, gas,
+      kwh: electricKm / trip.ev_range_km * trip.battery_kwh,
+      litres: gasKm * trip.fuel_economy_l100 / 100,
       total: electric + gas,
       batteryLeft: Math.max(0, trip.battery - electricKm / trip.ev_range_km * 100)
     };
@@ -501,7 +524,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, stretches,
+    load, remove, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, totals, stretches,
     list: () => finished.filter((drive) => !drive.quote),
     quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,

@@ -18,7 +18,7 @@ Then open:
 http://localhost:8000/
 ```
 
-The page asks three questions, one at a time: which car, which charger, and the gas price. Then it shows which is cheaper. Nothing is compared until a car is picked.
+The page is laid out like an iOS app: a floating tab bar (Costs, Quote, Track, Results, Settings), large titles, inset grouped lists and Apple's system colours, in light and dark mode. On iPhone the text follows the size chosen in Settings. It opens on the Track tab. Under Costs, the page asks three questions, one at a time: which car, which charger, and the gas price. Then it shows which is cheaper. Nothing is compared until a car is picked.
 
 Cars (My Garage) and chargers are saved in the browser, on that device only. On the first visit they start with one car from `ev_gas_defaults.conf` and three chargers from `STARTER_CHARGERS` in `app.js`. Later changes to those defaults don't affect people who already have a garage.
 
@@ -26,7 +26,7 @@ The Track tab records a drive with the device's GPS between Start and Stop. The 
 
 The Quote tab estimates a drive before you take it, from two addresses and the battery level. Quotes are listed in Results, under Quotes. A saved quote keeps what was typed, Google's place IDs and the price. The route is asked for again when it's opened, because Google's terms don't allow keeping it.
 
-Maps, addresses and routes come from Google Maps, which needs a key. **The key is never part of this website or repository.** Each person enters their own under Import / export, and it stays in that browser. Without one, everything except maps and quotes still works. To make a key:
+Maps, addresses and routes come from Google Maps, which needs a key. **The key is never part of this website or repository.** Each person enters their own under Settings, and it stays in that browser. Without one, everything except maps and quotes still works. To make a key:
 
 1. In Google Cloud, make a project with billing turned on, and enable the Maps JavaScript API, the Geocoding API and the Routes API.
 2. Make an API key. Limit it to those three APIs, and to the websites `https://yangchiehchi.github.io/*` and `http://localhost:8000/*`.
@@ -34,7 +34,11 @@ Maps, addresses and routes come from Google Maps, which needs a key. **The key i
 
 Opening a quote uses two address lookups, one route and one map. Every other map uses one map.
 
-"Import / export", at the top right, saves the cars, chargers, last gas price, drives and quotes to a `.json` file and loads them back. Importing replaces the cars and chargers in the browser, after asking, and adds the drives and quotes to the ones already there. If saved data turns out to be damaged, the page keeps what it can read, says so, and leaves the original under `<key>.damaged` in local storage.
+The Settings tab saves the cars, chargers, last gas price, drives and quotes to a `.json` file and loads them back. Importing replaces the cars and chargers in the browser, after asking, and adds the drives and quotes to the ones already there. If saved data turns out to be damaged, the page keeps what it can read, says so, and leaves the original under `<key>.damaged` in local storage.
+
+Opened in a browser tab, the page shows a bar at the top with an Install App button, which leads to steps for iPhone and Android, with pictures. Opened from the Home Screen, it doesn't. The version number is under Settings > About. On iPhone, an installed web app keeps its own storage, apart from Safari, so the steps say to export and import the data.
+
+The Results tab shows totals for all the drives: the electricity in kWh and what it cost, and the gas in L/100 km and what it cost. Drives with battery and fuel readings count what they really used. The rest count the estimate.
 
 ## Host on GitHub Pages
 

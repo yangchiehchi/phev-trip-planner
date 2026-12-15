@@ -14,6 +14,8 @@ PHEV Trip Planner (formerly EV_GAS_COMPARE): a web page for planning, tracking a
 - `google_maps.js` is the only file that talks to Google. Read the terms noted at its top first: routes and addresses must not be saved or exported, and no other map may be shown alongside. Never put a Google Maps key in this repository, which is public: people enter their own on the page, and it must stay out of exports.
 - `examples.js` has made-up drives for the Results tab, shown only until a real one is recorded.
 - `service-worker.js` keeps copies for offline use. If you rename a file or change its `?v=` number, update `APP_SHELL` there too.
+- `install/` has the pictures for the install instructions: simplified drawings of Safari and Chrome, not real screenshots.
+- `APP_VERSION` at the top of `app.js` is shown under Settings > About. Raise it with each change that goes to `main`.
 
 Keep the project flat unless the script grows enough to justify splitting helpers or tests into separate directories.
 

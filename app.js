@@ -3,6 +3,9 @@
 
   // ---------------------------------------------------------------- Saved data
 
+  // Shown under Settings > About. Raise it with each change to the live page.
+  const APP_VERSION = "2.0.0";
+
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
   const CHARGERS_KEY = "evGas.chargers.v1";
@@ -347,9 +350,15 @@
   // ---------------------------------------------------------------- Page helpers
 
   const app = document.getElementById("app");
-  const backupLink = document.getElementById("backupLink");
-  const tabs = document.querySelectorAll(".tabs a");
+  const navBar = document.getElementById("navBar");
+  const navLeft = document.getElementById("navLeft");
+  const navRight = document.getElementById("navRight");
+  const navTitle = document.getElementById("navTitle");
+  const tabs = document.querySelectorAll(".tab-bar a");
   const liveDot = document.getElementById("liveDot");
+  let titleWatch = null; // shows the title in the navigation bar once the large one scrolls away
+  const installBar = document.getElementById("installBar");
+  let cameFrom = "backup"; // where Back goes from the install instructions
   let updateTrack = null; // refreshes the numbers while recording
   let ticking = 0;
   let lastBattery = null; // these two, so they aren't asked twice if recording couldn't start
@@ -358,7 +367,6 @@
   // Nothing is picked until the person picks it, on every visit.
   const answers = { carId: null, chargerId: null, gasPrice: null };
   let notice = ""; // shown once, on the next screen that has a place for it
-  let cameFrom = "car"; // where Back goes from the import and export page
 
   function h(tag, props = {}, ...children) {
     const node = document.createElement(tag);
@@ -374,7 +382,7 @@
         node.setAttribute(key, value === true ? "" : value);
       }
     }
-    node.append(...children.flat().filter((child) => child !== null && child !== undefined));
+    node.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
     return node;
   }
 
@@ -401,15 +409,43 @@
         [1, 2, 3].map((n) => h("i", { class: n <= step ? "done" : "" }))));
   }
 
-  function backLink(path) {
-    return h("a", { class: "back", href: `#/${path}` }, "Back");
+  // Shown in the navigation bar by render(), as a round button with a chevron.
+  function backLink(path, label) {
+    return h("a", { class: "back", href: `#/${path}` }, h("span", { class: "visually-hidden" }, `Back to ${label}`));
   }
 
+  // A button for the right of the navigation bar.
+  const navAction = (text, onclick) => h("button", { type: "button", class: "nav-action", onclick }, text);
+
+  // An inset grouped list, as in the Settings app: a header, rounded rows, and notes under
+  // them. Footer is one paragraph, or a list of them; a paragraph can be a list of nodes.
+  function group({ header, footer, cls } = {}, ...rows) {
+    const paragraphs = Array.isArray(footer) ? footer : [footer];
+    return h("section", { class: cls ? `list ${cls}` : "list" },
+      header ? h("h2", { class: "list-header" }, header) : null,
+      h("div", { class: "list-body" }, rows),
+      paragraphs.filter(Boolean).map((text) => h("p", { class: "list-footer" }, text)));
+  }
+
+  // A row that leads to another screen: a label, and its value in grey.
+  const linkRow = (href, label, value, props = {}) => h("a", { class: "row", href, ...props },
+    h("span", {}, label), value ? h("span", { class: "value" }, value) : null);
+
+  // Two lines: a title, and smaller grey ones under it.
+  const stack = (main, ...lines) => h("span", { class: "stack" },
+    h("strong", {}, main), lines.filter(Boolean).map((line) => h("span", {}, line)));
+
+  const plusRow = (href, text) => h("a", { class: "row add plain", href }, h("span", { class: "plus", "aria-hidden": "true" }), text);
+
+  const INFO_ICON = () => svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
+    svg("circle", { cx: "12", cy: "12", r: "10.2" }), svg("path", { d: "M12 10.6v6.4" }), svg("circle", { cx: "12", cy: "7.4", r: "1.25", class: "dot" }));
+
+  // Tap the row to pick it; the ⓘ edits it, as in Wi-Fi settings.
   function choice({ name, detail, more, selected, onpick, editPath }) {
-    return h("li", { class: selected ? "choice selected" : "choice" },
+    return h("li", { class: "row choice" },
       h("button", { type: "button", class: "pick", "aria-pressed": selected ? "true" : "false", onclick: onpick },
-        h("strong", {}, name), h("span", {}, detail), more ? h("span", {}, more) : null),
-      h("a", { class: "edit", href: `#/${editPath}`, "aria-label": `Edit ${name}` }, "Edit"));
+        h("span", { class: "check", "aria-hidden": "true" }), stack(name, detail, more)),
+      h("a", { class: "edit", href: `#/${editPath}`, "aria-label": `Edit ${name}` }, INFO_ICON()));
   }
 
   function svg(tag, props = {}, ...children) {
@@ -465,21 +501,23 @@
     const slider = h("input", {
       type: "range", id: key, name: key, min: "0", max: "100", step: "1", value, "aria-describedby": `${key}-error`
     });
-    const nudge = (by, text, name) => h("button", { type: "button", class: "nudge", "aria-label": name, onclick: () => {
+    const nudge = (by, text, name) => h("button", { type: "button", "aria-label": name, onclick: () => {
       slider.value = Number(slider.value) + by;
       slider.dispatchEvent(new Event("input", { bubbles: true }));
     } }, text);
-    const error = h("p", { class: "error", id: `${key}-error`, role: "alert" });
-    const node = h("div", { class: "field fuel" },
-      h("label", { for: key }, label),
-      h("div", { class: "fuel-level" }, gauge.node, h("div", {}, percent, litres, extra)),
-      h("div", { class: "fuel-slider" },
-        nudge(-1, "−", `${label}: a little less`), slider, nudge(1, "+", `${label}: a little more`)),
-      h("div", { class: "fuel-ends", "aria-hidden": "true" }, h("span", {}, "Empty"), h("span", {}, "Full")),
+    const error = h("p", { class: "error list-footer", id: `${key}-error`, role: "alert" });
+    const node = h("section", { class: "list fuel" },
+      h("label", { class: "list-header", for: key }, label),
+      h("div", { class: "list-body fuel-card" },
+        h("div", { class: "fuel-level" }, gauge.node,
+          h("div", { class: "stack" }, percent, litres, extra,
+            h("div", { class: "stepper" }, nudge(-1, "−", `${label}: a little less`), nudge(1, "+", `${label}: a little more`)))),
+        h("div", { class: "fuel-slider" }, h("span", { "aria-hidden": "true" }, "E"), slider, h("span", { "aria-hidden": "true" }, "F"))),
       error);
     const refresh = () => {
       const level = Number(slider.value);
       gauge.show(level);
+      slider.style.setProperty("--fill-to", `${level}%`);
       percent.textContent = `${level}%`;
       litres.textContent = `about ${(level / 100 * tank()).toFixed(1)} L`;
       extra.textContent = note ? note(level) : "";
@@ -499,24 +537,46 @@
   const fuelUsedText = (start, end, tank) => end > start ? "more than at the start" : `${((start - end) / 100 * tank).toFixed(1)} L used`;
   const FUEL_WENT_UP = "This is higher than at the start. If you filled up on the way, the gauge can’t show how much the drive used.";
 
-  function numberField({ key, label, unit, hint, value, prefix }) {
+  // A row of a form: its name on the left and the number on the right, with a hint and
+  // any error under them. Big puts a large number under its name, alone in its group.
+  function numberField({ key, label, unit, hint, value, prefix, big = false }) {
     const describedBy = [hint ? `${key}-hint` : "", `${key}-error`].filter(Boolean).join(" ");
-    return h("div", { class: "field" },
+    // As wide as what's typed, so "$" and the unit stay next to the number.
+    const fit = big || Boolean(prefix);
+    const input = h("input", {
+      id: key, name: key, inputmode: "decimal", autocomplete: "off", enterkeyhint: "done", class: fit ? "fit" : null,
+      placeholder: fit ? (prefix ? "0.00" : "0") : "Required", value: value ?? "", "aria-describedby": describedBy
+    });
+    const size = () => { input.style.width = `${Math.max((input.value || input.placeholder).length, 1) + 0.3}ch`; };
+    if (fit) {
+      input.addEventListener("input", size);
+      size();
+    }
+    return h("div", { class: big ? "row field big" : "row field", onclick: focusInput },
       h("label", { for: key }, label),
-      hint ? h("small", { id: `${key}-hint` }, hint) : null,
       h("div", { class: "entry" },
         prefix ? h("span", { class: "unit" }, prefix) : null,
-        h("input", { id: key, name: key, inputmode: "decimal", autocomplete: "off", value: value ?? "", "aria-describedby": describedBy }),
+        input,
         unit ? h("span", { class: "unit" }, unit) : null),
+      hint ? h("small", { id: `${key}-hint` }, hint) : null,
       h("p", { class: "error", id: `${key}-error` }));
   }
 
-  function textField({ key, label, hint, value, longest = "40" }) {
-    return h("div", { class: "field" },
+  // A tap anywhere on a field's row goes to its box, as in iOS.
+  function focusInput(event) {
+    if (!event.target.closest("input, select, a, button, label")) {
+      event.currentTarget.querySelector("input, select")?.focus();
+    }
+  }
+
+  // Wide puts the label above, for addresses.
+  function textField({ key, label, hint, value, longest = "40", wide = false, placeholder = "Required" }) {
+    const describedBy = [hint ? `${key}-hint` : "", `${key}-error`].filter(Boolean).join(" ");
+    return h("div", { class: wide ? "row field wide" : "row field text", onclick: focusInput },
       h("label", { for: key }, label),
-      hint ? h("small", { id: `${key}-hint` }, hint) : null,
       h("div", { class: "entry" },
-        h("input", { id: key, name: key, autocomplete: "off", maxlength: longest, value: value ?? "", "aria-describedby": `${key}-error` })),
+        h("input", { id: key, name: key, autocomplete: "off", maxlength: longest, placeholder, value: value ?? "", "aria-describedby": describedBy })),
+      hint ? h("small", { id: `${key}-hint` }, hint) : null,
       h("p", { class: "error", id: `${key}-error` }));
   }
 
@@ -556,10 +616,13 @@
     return result;
   }
 
+  // A red row of its own, set apart at the end, as iOS does for deleting.
+  const destroyRow = (button) => h("div", { class: "list destroy" }, h("div", { class: "list-body" }, button));
+
   function removeButton(key, item, backPath) {
-    return h("button", {
+    return destroyRow(h("button", {
       type: "button",
-      class: "quiet danger",
+      class: "row danger",
       onclick: () => {
         if (!confirm(`Remove “${item.name}”?`)) {
           return;
@@ -573,7 +636,7 @@
         }
         go(backPath);
       }
-    }, "Remove");
+    }, `Remove ${key === GARAGE_KEY ? "car" : "charger"}`));
   }
 
   // ---------------------------------------------------------------- Screens
@@ -590,15 +653,18 @@
     [["Electric", kmPerKwh, "km/kWh"], ["Gas", litresPer100, "L/100 km"]].map(([label, value, unit]) => h("div", {},
       h("span", {}, label), h("strong", {}, value === null ? "–" : value.toFixed(1)), h("span", {}, value === null ? none : unit))));
 
+  // A notice: a rounded card with a symbol. Warning makes the symbol a triangle.
+  const noticeCard = (props, ...text) => h("div", { ...props, class: props.class ? `notice ${props.class}` : "notice" }, h("div", {}, text));
+
   function averageBlock({ average }) {
-    return h("section", { class: "average" },
-      h("h2", {}, "Average from your drives"),
+    return h("section", { class: "list average" },
+      h("h2", { class: "list-header" }, "Average from your drives"),
       average
         ? [
           economyReadout(average.km_per_kwh, average.litres_per_100, "not used yet"),
-          h("p", { class: "hint" }, `From ${average.drives} drive${average.drives === 1 ? "" : "s"} with battery and fuel readings, ${distanceText(average.km * 1000)} in all.`)
+          h("p", { class: "list-footer" }, `From ${average.drives} drive${average.drives === 1 ? "" : "s"} with battery and fuel readings, ${distanceText(average.km * 1000)} in all.`)
         ]
-        : h("p", { class: "hint" }, "Nothing yet. ", h("a", { href: "#/track" }, "Track a drive"), " and enter the battery and fuel levels to see what your car really uses."));
+        : noticeCard({}, "Nothing yet. ", h("a", { href: "#/track" }, "Track a drive"), " and enter the battery and fuel levels to see what your car really uses."));
   }
 
   function carScreen() {
@@ -606,24 +672,24 @@
     return [
       progress(1),
       title("Which car are you driving?"),
-      notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+      notice ? noticeCard({ role: "status" }, notice) : null,
       damaged
-        ? h("p", { class: "notice warning", role: "status" },
-          "Some of your saved cars or chargers were damaged and couldn’t be read. ",
-          h("a", { href: "#/backup" }, "Import a backup"))
+        ? noticeCard({ class: "warning", role: "status" },
+          h("p", {}, "Some of your saved cars or chargers were damaged and couldn’t be read. ",
+            h("a", { href: "#/backup" }, "Import a backup")))
         : null,
-      h("h2", {}, "My Garage"),
-      cars.length
-        ? h("ul", { class: "choices" }, cars.map((car) => choice({
-          name: car.name,
-          detail: `${plain(car.ev_range_km)} km electric range`,
-          more: averageText(car.average),
-          selected: car.id === answers.carId,
-          editPath: `car/edit/${car.id}`,
-          onpick: () => { answers.carId = car.id; nextStep(); }
-        })))
-        : h("p", { class: "empty" }, "Your garage is empty. Add your car to start."),
-      h("a", { class: "add", href: "#/car/add" }, "Add a car")
+      group({ header: "My Garage" },
+        cars.length
+          ? h("ul", { class: "choices" }, cars.map((car) => choice({
+            name: car.name,
+            detail: `${plain(car.ev_range_km)} km electric range`,
+            more: averageText(car.average),
+            selected: car.id === answers.carId,
+            editPath: `car/edit/${car.id}`,
+            onpick: () => { answers.carId = car.id; nextStep(); }
+          })))
+          : h("p", { class: "row empty" }, "Your garage is empty. Add your car to start."),
+        plusRow("#/car/add", "Add a car"))
     ].filter(Boolean);
   }
 
@@ -676,7 +742,7 @@
       }
       input.value = ""; // so the same file can be picked again
       outcome.replaceChildren(...(backup.error
-        ? [h("p", { class: "notice warning" }, backup.error)]
+        ? [noticeCard({ class: "warning" }, backup.error)]
         : [confirmRestore(backup)]));
     };
 
@@ -684,7 +750,7 @@
       const when = Number.isNaN(backup.saved.getTime())
         ? ""
         : ` from ${backup.saved.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}`;
-      return h("div", { class: "notice" },
+      return noticeCard({},
         h("p", {}, `This file${when} has ${contents(backup.cars, backup.chargers, backup.drives, backup.quotes)}.`),
         backup.skipped ? h("p", {}, `${backup.skipped} damaged ${backup.skipped === 1 ? "entry" : "entries"} will be left out.`) : null,
         noSetup || !hasSetup(backup) ? null : h("p", {}, `It will replace the ${contents(cars, chargers)} saved here now.`),
@@ -692,33 +758,36 @@
           ? h("p", {}, "Its drives and quotes will be added to the ones already here.")
           : null,
         h("div", { class: "actions" },
-          h("button", { type: "button", onclick: () => restore(backup) }, "Import"),
-          h("button", { type: "button", class: "quiet", onclick: () => outcome.replaceChildren() }, "Cancel")));
+          h("button", { type: "button", class: "quiet", onclick: () => outcome.replaceChildren() }, "Cancel"),
+          h("button", { type: "button", onclick: () => restore(backup) }, "Import")));
     };
 
     return [
-      backLink(cameFrom),
-      title("Import or export"),
-      h("section", { class: "block" },
-        h("h2", {}, "Export"),
-        h("p", {}, nothing
-          ? "There’s nothing to export yet."
-          : `Save your ${contents(cars, chargers, drives, quotes)} to a file. Keep it somewhere safe, or open it on another device.`),
-        h("p", {}, noPlaces
-          ? "Drives you record and quotes you get will be included too, with their routes and costs."
-          : "The file shows everywhere you recorded driving and the addresses in your quotes, so be careful who you share it with."),
-        h("button", { type: "button", disabled: nothing, onclick: saveFile }, "Export to a file")),
-      h("section", { class: "block" },
-        h("h2", {}, "Import"),
-        h("p", {}, "Lost your data, or moved to a new device? Open a file you exported to get it back."),
-        h("label", { class: "file" },
+      title("Settings"),
+      group({
+        header: "Export",
+        footer: [
+          nothing
+            ? "There’s nothing to export yet."
+            : `Save your ${contents(cars, chargers, drives, quotes)} to a file. Keep it somewhere safe, or open it on another device.`,
+          noPlaces
+            ? "Drives you record and quotes you get will be included too, with their routes and costs."
+            : "The file shows everywhere you recorded driving and the addresses in your quotes, so be careful who you share it with."
+        ]
+      }, h("button", { type: "button", class: "row", disabled: nothing, onclick: saveFile }, "Export to a file")),
+      group({ header: "Import", footer: "Lost your data, or moved to a new device? Open a file you exported to get it back." },
+        h("label", { class: "row file" },
           h("input", { type: "file", id: "backupFile", accept: ".json,application/json", onchange: openFile }),
-          "Import from a file"),
-        outcome),
-      h("section", { class: "block" },
-        h("h2", {}, "Google Maps key"),
-        h("p", {}, GoogleMaps.key() ? "Saved on this device. It’s never exported." : "Needed on each device for maps and quotes. It’s never exported."),
-        h("a", { href: "#/key" }, GoogleMaps.key() ? "Change or remove it" : "Add a key"))
+          "Import from a file")),
+      outcome,
+      group({ header: "Maps", footer: GoogleMaps.key() ? "Saved on this device. It’s never exported." : "Needed on each device for maps and quotes. It’s never exported." },
+        linkRow("#/key", "Google Maps key", GoogleMaps.key() ? "Saved" : "Not added")),
+      group({ header: "About" },
+        h("div", { class: "row" }, h("span", {}, "Name"), h("span", { class: "value" }, "PHEV Trip Planner")),
+        h("div", { class: "row" }, h("span", {}, "Version"), h("span", { class: "value" }, APP_VERSION)),
+        installed()
+          ? h("div", { class: "row" }, h("span", {}, "Installed"), h("span", { class: "value" }, "Yes"))
+          : linkRow("#/install", "Install App", "Not installed"))
     ];
   }
 
@@ -765,16 +834,20 @@
         nextStep();
       }
     } },
-    CAR_FIELDS.flatMap((field) => [
-      field.group ? h("h2", {}, field.group) : null,
-      field.type === "text"
+    // A new group starts at each field with a group name, as in Settings.
+    CAR_FIELDS.reduce((groups, field) => {
+      if (field.group || !groups.length) {
+        groups.push({ header: field.group, rows: [] });
+      }
+      groups.at(-1).rows.push(field.type === "text"
         ? textField({ ...field, value: car?.name })
-        : numberField({ ...field, value: car ? plain(car[field.key]) : "" })
-    ]),
+        : numberField({ ...field, value: car ? plain(car[field.key]) : "" }));
+      return groups;
+    }, []).map(({ header, rows }) => group({ header }, rows)),
     h("div", { class: "actions" },
-      h("button", { type: "submit" }, car ? "Save changes" : "Save to My Garage"),
-      car ? removeButton(GARAGE_KEY, car, "car") : null));
-    return [backLink("car"), title(car ? `Edit ${car.name}` : "Add a car"), car ? averageBlock(car) : null, form].filter(Boolean);
+      h("button", { type: "submit" }, car ? "Save changes" : "Save to My Garage")),
+    car ? removeButton(GARAGE_KEY, car, "car") : null);
+    return [backLink("car", "Cars"), title(car ? `Edit ${car.name}` : "Add a car"), car ? averageBlock(car) : null, form].filter(Boolean);
   }
 
   function chargerScreen() {
@@ -783,20 +856,20 @@
     }
     const chargers = list(CHARGERS_KEY);
     return [
-      backLink("car"),
+      backLink("car", "Cars"),
       progress(2),
       title("Where are you charging?"),
-      h("h2", {}, "My Chargers"),
-      chargers.length
-        ? h("ul", { class: "choices" }, chargers.map((charger) => choice({
-          name: charger.name,
-          detail: rateText(charger),
-          selected: charger.id === answers.chargerId,
-          editPath: `charger/edit/${charger.id}`,
-          onpick: () => { answers.chargerId = charger.id; nextStep(); }
-        })))
-        : h("p", { class: "empty" }, "No chargers saved yet. Add the one you’re using."),
-      h("a", { class: "add", href: "#/charger/add" }, "Add a charger")
+      group({ header: "My Chargers" },
+        chargers.length
+          ? h("ul", { class: "choices" }, chargers.map((charger) => choice({
+            name: charger.name,
+            detail: rateText(charger),
+            selected: charger.id === answers.chargerId,
+            editPath: `charger/edit/${charger.id}`,
+            onpick: () => { answers.chargerId = charger.id; nextStep(); }
+          })))
+          : h("p", { class: "row empty" }, "No chargers saved yet. Add the one you’re using."),
+        plusRow("#/charger/add", "Add a charger"))
     ];
   }
 
@@ -826,20 +899,23 @@
         nextStep();
       }
     } },
-    textField({ key: "name", label: "Name", hint: "Where it is, such as “Work” or “Mall”", value: charger?.name }),
-    numberField({ key: "charger_kw", label: "Charger speed", unit: "kW", hint: "Usually printed on the charger or shown in its app", value: charger ? plain(charger.charger_kw) : "" }),
-    h("fieldset", { class: "toggle" }, h("legend", {}, "How do you pay?"), radio("hourly", "By the hour"), radio("kwh", "By the kWh")),
-    rateField,
+    group({},
+      textField({ key: "name", label: "Name", hint: "Where it is, such as “Work” or “Mall”", value: charger?.name }),
+      numberField({ key: "charger_kw", label: "Charger speed", unit: "kW", hint: "Usually printed on the charger or shown in its app", value: charger ? plain(charger.charger_kw) : "" })),
+    group({ header: "Price" },
+      h("fieldset", { class: "row segmented" }, h("legend", {}, "How do you pay?"),
+        h("div", { class: "segments" }, radio("hourly", "By the hour"), radio("kwh", "By the kWh"))),
+      rateField),
     h("div", { class: "actions" },
-      h("button", { type: "submit" }, charger ? "Save changes" : "Save charger"),
-      charger ? removeButton(CHARGERS_KEY, charger, "charger") : null));
+      h("button", { type: "submit" }, charger ? "Save changes" : "Save charger")),
+    charger ? removeButton(CHARGERS_KEY, charger, "charger") : null);
 
     function setUnit() {
       const chosen = form.elements.billing_mode.value;
       rateField.querySelector(".unit:last-child").textContent = chosen === "hourly" ? "per hour" : "per kWh";
     }
     setUnit();
-    return [backLink("charger"), title(charger ? `Edit ${charger.name}` : "Add a charger"), form];
+    return [backLink("charger", "Chargers"), title(charger ? `Edit ${charger.name}` : "Add a charger"), form];
   }
 
   function gasScreen() {
@@ -848,7 +924,7 @@
     }
     const last = read(GAS_PRICE_KEY);
     const value = answers.gasPrice ?? (isPositive(last) ? last : DEFAULTS.gas_price);
-    const form = h("form", { novalidate: true, class: "big", onsubmit: (event) => {
+    const form = h("form", { novalidate: true, onsubmit: (event) => {
       event.preventDefault();
       const values = readForm(form, [["gas_price", "number"]]);
       if (values) {
@@ -857,9 +933,9 @@
         go("result");
       }
     } },
-    numberField({ key: "gas_price", label: "Price per litre, tax included", prefix: "$", unit: "per L", value: plain(value) }),
+    group({}, numberField({ key: "gas_price", label: "Price per litre, tax included", prefix: "$", unit: "per L", value: plain(value), big: true })),
     h("div", { class: "actions" }, h("button", { type: "submit" }, "Compare")));
-    return [backLink("charger"), progress(3), title("What does gas cost today?"), form];
+    return [backLink("charger", "Chargers"), progress(3), title("What does gas cost today?"), form];
   }
 
   function resultScreen() {
@@ -886,35 +962,37 @@
           ? `Gas only wins if it drops below ${money(r.breakEven)} per litre.`
           : null;
     const most = Math.max(r.chargeCost, r.gasCost) || 1;
-    const bar = (label, cost, kind) => h("div", { class: `bar ${kind}` },
+    const bar = (label, cost, kind) => h("div", { class: `row bar ${kind}` },
       h("span", {}, label),
       h("div", { class: "track" }, h("i", { style: `width:${Math.max(cost / most * 100, 1).toFixed(1)}%` })),
       h("strong", {}, money(cost)));
-    const recap = (label, value, path) => h("li", {},
-      h("span", {}, label), h("strong", {}, value),
-      h("a", { href: `#/${path}`, "aria-label": `Change ${label.toLowerCase()}` }, "Change"));
+    const recap = (label, value, path) => h("li", { class: "recap" },
+      linkRow(`#/${path}`, label, value, { "aria-label": `${label}: ${value}. Change it` }));
+    const sign = title(headline);
+    sign.dataset.nav = "Result";
 
     return [
-      h("div", { class: `sign ${winner}` }, title(headline), h("p", {}, reason)),
-      h("section", { class: "bars" },
-        h("h2", {}, `Cost to drive ${km}`),
+      backLink("gas", "Gas price"),
+      h("div", { class: `sign ${winner}` }, sign, h("p", {}, reason)),
+      group({ header: `Cost to drive ${km}`, footer: tipping },
         bar("Charging", r.chargeCost, "charge"),
-        bar("Gas", r.gasCost, "gas"),
-        tipping ? h("p", {}, tipping) : null),
-      h("ul", { class: "recap" },
-        recap("Car", car.name, "car"),
-        recap("Charger", charger.name, "charger"),
-        recap("Gas price", `${price(answers.gasPrice)} per L`, "gas")),
-      h("details", {},
-        h("summary", {}, "More details"),
-        h("dl", {},
-          fact("Time for a full charge", timeText(r.hours)),
-          fact("Charging speed", `${plain(r.speed)} kW${charger.charger_kw > car.car_max_kw ? " (your car’s limit)" : ""}`),
-          fact("Charging, per 100 km", money(r.chargePer100)),
-          fact("Gas, per 100 km", money(r.gasPer100)),
-          fact(`Filling the ${plain(car.fuel_tank_l)} L tank`, money(r.tankCost)),
-          fact("Distance on a full tank", `${Math.round(r.tankRange)} km`))),
-      h("button", { type: "button", class: "quiet start-over", onclick: startOver }, "Start over")
+        bar("Gas", r.gasCost, "gas")),
+      group({ header: "Your answers" },
+        h("ul", {},
+          recap("Car", car.name, "car"),
+          recap("Charger", charger.name, "charger"),
+          recap("Gas price", `${price(answers.gasPrice)} per L`, "gas"))),
+      group({},
+        h("details", {},
+          h("summary", { class: "row" }, "More details"),
+          h("dl", {},
+            fact("Time for a full charge", timeText(r.hours)),
+            fact("Charging speed", `${plain(r.speed)} kW${charger.charger_kw > car.car_max_kw ? " (your car’s limit)" : ""}`),
+            fact("Charging, per 100 km", money(r.chargePer100)),
+            fact("Gas, per 100 km", money(r.gasPer100)),
+            fact(`Filling the ${plain(car.fuel_tank_l)} L tank`, money(r.tankCost)),
+            fact("Distance on a full tank", `${Math.round(r.tankRange)} km`)))),
+      h("div", { class: "actions" }, h("button", { type: "button", class: "quiet", onclick: startOver }, "Start Over"))
     ];
   }
 
@@ -981,7 +1059,7 @@
 
   function trackScreen() {
     const { state, problem, started, travelled, current } = Drives.status();
-    const warning = problem ? h("p", { class: "notice warning", role: "alert" }, TRACK_PROBLEMS[problem]) : null;
+    const warning = problem ? noticeCard({ class: "warning", role: "alert" }, TRACK_PROBLEMS[problem]) : null;
 
     if (state === "interrupted") {
       const until = new Date(started + current.points.at(-1)[2] * 1000)
@@ -989,7 +1067,7 @@
       return [
         title("Your last drive was cut off"),
         warning,
-        h("p", {}, `The page closed while it was recording. It has ${distanceText(Drives.distance(current))}, up to ${until}.`),
+        h("p", { class: "subtitle" }, `The page closed while it was recording. It has ${distanceText(Drives.distance(current))}, up to ${until}.`),
         h("div", { class: "actions" },
           h("button", { type: "button", onclick: stopDrive }, "Save it"),
           h("button", { type: "button", class: "quiet", onclick: () => { Drives.start(); } }, "Keep recording"))
@@ -998,8 +1076,8 @@
     if (state === "unsaved") {
       return [
         title("This drive isn’t saved yet"),
-        h("p", { class: "notice warning", role: "alert" }, "Your browser couldn’t save it. Keep this page open, free up some space, then try again."),
-        h("button", { type: "button", onclick: stopDrive }, "Try again")
+        noticeCard({ class: "warning", role: "alert" }, "Your browser couldn’t save it. Keep this page open, free up some space, then try again."),
+        h("div", { class: "actions" }, h("button", { type: "button", onclick: stopDrive }, "Try again"))
       ];
     }
     if (state === "recording") {
@@ -1018,7 +1096,7 @@
       ticking = setInterval(() => updateTrack(), 1000);
       return [
         title("Recording your drive"),
-        h("div", { class: "readout" },
+        h("div", { class: "readout clock" },
           h("div", {}, h("span", {}, "Distance"), far),
           h("div", {}, h("span", {}, "Time"), time)),
         h("button", { type: "button", class: "round stop", onclick: stopDrive }, "Stop"),
@@ -1029,7 +1107,7 @@
     return [
       title("Track a drive"),
       warning,
-      notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+      notice ? noticeCard({ role: "status" }, notice) : null,
       h("button", { type: "button", class: "round", onclick: () => go("track/start") }, "Start"),
       h("p", { class: "hint" }, "Keep this page open with the screen on until you press Stop. Phones pause GPS when you lock them or switch apps."),
       h("p", { class: "hint" }, "Your drives are saved only in this browser.")
@@ -1062,12 +1140,12 @@
     const lastPrice = read(GAS_PRICE_KEY);
     const gasPrice = trip?.gas_price ?? answers.gasPrice ?? (isPositive(lastPrice) ? lastPrice : DEFAULTS.gas_price);
 
-    const select = (key, label, items, chosen) => h("div", { class: "field" },
+    const select = (key, label, items, chosen) => h("div", { class: "row field menu" },
       h("label", { for: key }, label),
       h("div", { class: "entry" },
         h("select", { id: key, name: key, onchange: summarise },
           items.map((item) => h("option", { value: item.id, selected: item === chosen }, item.name)))));
-    const summary = h("p", { class: "hint" });
+    const summary = h("span", {});
     const form = h("form", { novalidate: true, oninput: summarise, onsubmit: async (event) => {
       event.preventDefault();
       const finished = readings && form.elements.battery_end.value.trim() !== "";
@@ -1115,13 +1193,12 @@
       button.disabled = false;
     } });
     // Opened the first time, so nobody gets a charger they didn't choose.
-    const more = h("details", { open: !trip && !used.chargerId },
-      h("summary", {}, "Car, charger and gas price"),
+    const more = h("details", { class: "list-body", open: !trip && !used.chargerId },
+      h("summary", { class: "row" }, h("span", { class: "stack" }, h("strong", {}, "Car, charger and gas price"), summary)),
       select("trip_car", "Car", cars, car),
       select("trip_charger", "Where you last charged", chargers, charger),
       numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", value: plain(gasPrice) }));
-    const level = numberField({ key: "battery", label: "Battery at the start", unit: "%", value: battery ?? "" });
-    level.classList.add("big");
+    const level = numberField({ key: "battery", label: "Battery at the start", unit: "%", value: battery ?? "", big: true });
     const tank = () => cars.find((item) => item.id === form.elements.trip_car?.value)?.fuel_tank_l ?? car.fuel_tank_l;
     const startLevel = trip?.fuel_start ?? usualFuel();
     const fuelStart = readings ? fuelField({ key: "fuel_start", label: "Fuel at the start", value: startLevel, tank }) : null;
@@ -1132,11 +1209,19 @@
       })
       : null;
     const levelAfter = readings
-      ? numberField({ key: "battery_end", label: "Battery at the end", hint: "Leave it empty to only get an estimate", unit: "%", value: trip?.battery_end ?? "" })
+      ? numberField({ key: "battery_end", label: "Battery at the end", hint: "Leave it empty to only get an estimate", unit: "%", value: trip?.battery_end ?? "", big: true })
       : null;
-    levelAfter?.classList.add("big");
-    form.append(...places.map((field) => textField({ ...field, longest: "200" })), level,
-      ...(readings ? [levelAfter, fuelStart.node, fuelEnd.node] : []), summary, more, h("div", { class: "actions" }, h("button", { type: "submit" }, submit)));
+    form.append(...[
+      places.length
+        ? group({ footer: places.map((field) => field.hint) },
+          places.map(({ hint: _hint, ...field }) => textField({ ...field, longest: "200", wide: true, placeholder: "Address or place" })))
+        : null,
+      group({}, level),
+      readings ? group({}, levelAfter) : null,
+      readings ? [fuelStart.node, fuelEnd.node] : null,
+      h("section", { class: "list" }, more),
+      h("div", { class: "actions" }, h("button", { type: "submit" }, submit))
+    ].flat().filter(Boolean));
 
     function summarise() {
       const name = (key) => form.elements[key].selectedOptions[0].textContent;
@@ -1151,7 +1236,7 @@
   }
 
   const canEstimate = () => list(GARAGE_KEY).length > 0 && list(CHARGERS_KEY).length > 0;
-  const needsSetup = () => h("p", { class: "notice" }, "To estimate what a drive costs, first save a car and a charger under ",
+  const needsSetup = () => noticeCard({}, "To estimate what a drive costs, first save a car and a charger under ",
     h("a", { href: "#/car" }, "Costs"), ".");
 
   function startScreen() {
@@ -1159,7 +1244,7 @@
       return trackScreen();
     }
     return [
-      backLink("track"),
+      backLink("track", "Track"),
       title("How full is the battery?"),
       canEstimate()
         ? tripForm({ battery: lastBattery, submit: "Next", onsave: (trip) => {
@@ -1168,7 +1253,7 @@
           go("track/fuel");
         } })
         : needsSetup(),
-      h("button", { type: "button", class: "quiet start-over", onclick: () => begin(null) }, "Start without a cost estimate")
+      h("button", { type: "button", class: "quiet", onclick: () => begin(null) }, "Start without a cost estimate")
     ];
   }
 
@@ -1179,7 +1264,7 @@
 
   // What the gauge most likely says now: the same as after the last drive.
   const usualFuel = () => lastFuel ?? Drives.list().find((drive) => Number.isFinite(drive.trip?.fuel_end))?.trip.fuel_end ?? 50;
-  const gaugeHint = () => h("p", { class: "hint" }, "Match the needle to your car’s gauge, parked on level ground. It’s drawn like the one in a Mazda CX-90 plug-in hybrid.");
+  const gaugeHint = () => h("p", { class: "list-footer" }, "Match the needle to your car’s gauge, parked on level ground. It’s drawn like the one in a Mazda CX-90 plug-in hybrid.");
 
   function startFuelScreen() {
     if (Drives.status().state !== "idle" || !nextTrip) {
@@ -1194,8 +1279,9 @@
       nextTrip = null;
       await begin({ ...trip, fuel_start: lastFuel });
     } },
-    fuel.node, gaugeHint(), h("div", { class: "actions" }, h("button", { type: "submit" }, "Start recording")));
-    return [backLink("track/start"), title("How full is the tank?"), form];
+    fuel.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "Start recording")));
+    fuel.node.append(gaugeHint());
+    return [backLink("track/start", "Battery"), title("How full is the tank?"), form];
   }
 
   async function saveReadings(drive, readings, next) {
@@ -1217,17 +1303,16 @@
     const { trip } = drive;
     const page = `drives/${id}`;
     const skip = h("a", { class: "skip", href: `#/${page}` }, "Skip, and only estimate the cost");
-    const saved = notice ? h("p", { class: "notice", role: "status" }, notice) : null;
+    const saved = notice ? noticeCard({ role: "status" }, notice) : null;
     if (question === "battery") {
-      const level = numberField({ key: "battery_end", label: "Battery at the end", hint: `It was ${plain(trip.battery)}% at the start`, unit: "%", value: trip.battery_end ?? "" });
-      level.classList.add("big");
+      const level = numberField({ key: "battery_end", label: "Battery at the end", hint: `It was ${plain(trip.battery)}% at the start`, unit: "%", value: trip.battery_end ?? "", big: true });
       const form = h("form", { novalidate: true, onsubmit: (event) => {
         event.preventDefault();
         const values = readForm(form, [["battery_end", "percent"]]);
         if (values) {
           saveReadings(drive, values, `${page}/fuel`);
         }
-      } }, level, h("div", { class: "actions" }, h("button", { type: "submit" }, "Next")));
+      } }, group({}, level), h("div", { class: "actions" }, h("button", { type: "submit" }, "Next")));
       return [saved, title("How full is the battery now?"), form, skip];
     }
     if (!Number.isFinite(trip.battery_end)) {
@@ -1246,9 +1331,9 @@
         saveReadings(drive, { fuel_end: fuel.level() }, page);
       }
     } },
-    fuel.node, h("p", { class: "hint" }, `It was ${trip.fuel_start}% at the start.`), gaugeHint(),
-    h("div", { class: "actions" }, h("button", { type: "submit" }, "See what it cost")));
-    return [backLink(`${page}/battery`), title("How full is the tank now?"), form, skip];
+    fuel.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "See what it cost")));
+    fuel.node.append(h("p", { class: "list-footer" }, `It was ${trip.fuel_start}% at the start.`), gaugeHint());
+    return [backLink(`${page}/battery`, "Battery"), title("How full is the tank now?"), form, skip];
   }
 
   function tripScreen(id) {
@@ -1259,7 +1344,7 @@
     const trip = Drives.isTrip(drive.trip) ? drive.trip : null;
     const page = `${drive.quote ? "quotes" : "drives"}/${id}`;
     return [
-      backLink(page),
+      backLink(page, drive.quote ? "Quote" : "Drive"),
       title(drive.quote ? "Change this quote" : "What did this drive cost?"),
       canEstimate()
         ? tripForm({ trip, battery: trip?.battery, submit: "Save", remember: !drive.route, readings: !drive.quote, onsave: async (changed) => {
@@ -1301,49 +1386,55 @@
         alert("Your browser couldn’t save it. Please try again.");
       }
     } },
-    textField({ key: "name", label: "Name", hint: "Leave it empty to show only the date", value: drive.name, longest: DRIVE_NAME_LENGTH }),
+    group({ footer: "Leave it empty to show only the date." },
+      textField({ key: "name", label: "Name", value: drive.name, longest: DRIVE_NAME_LENGTH, placeholder: "Optional" })),
     h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")));
     return [
-      backLink(page),
+      backLink(page, "Drive"),
       title(drive.name ? "Rename this drive" : "Name this drive"),
-      h("p", {}, driveDate(drive)),
+      h("p", { class: "subtitle" }, driveDate(drive)),
       form
     ];
   }
 
-  const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
+  const fact = (label, value) => h("div", { class: "row" }, h("dt", {}, label), h("dd", {}, value));
 
   function costBlock(drive) {
     const cost = Drives.cost(drive);
     const link = `#/${drive.quote ? "quotes" : "drives"}/${drive.id}/cost`;
     if (!cost) {
-      return h("p", {}, h("a", { href: link }, "Estimate what this drive cost"));
+      return group({}, h("a", { class: "row tinted plain", href: link }, "Estimate what this drive cost"));
     }
     const { trip } = drive;
     const { measured } = cost;
-    return h("section", { class: "cost" },
-      drive.quote ? null : h("h2", {}, measured ? "Cost, from your readings" : "Estimated cost"),
-      drive.quote ? null : h("p", { class: "total" }, money(cost.total)),
-      drive.quote || measured ? null : missingReadings(drive),
-      measured
-        ? economyReadout(cost.kmPerKwh, cost.litresPer100, "not used")
-        : null,
-      h("dl", { class: "facts" },
-        fact(`Electric, ${distanceText(cost.electricKm * 1000)}`, money(cost.electric)),
-        fact(`Gas, ${distanceText(cost.gasKm * 1000)}`, money(cost.gas)),
-        fact("Battery", measured
-          ? `${plain(trip.battery)}% to ${plain(trip.battery_end)}%, ${cost.kwh.toFixed(1)} kWh`
-          : `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`),
-        measured ? fact("Fuel", `${trip.fuel_start}% to ${trip.fuel_end}%, ${cost.litres.toFixed(1)} L`) : null),
-      measured ? measuredNotes(trip, cost).map((text) => h("p", { class: "hint" }, text)) : null,
-      h("p", { class: "hint" }, `${trip.car}, last charged at ${trip.charger}. Gas at ${price(trip.gas_price)} per L. `,
-        h("a", { href: link }, "Change")));
-  }
-
-  function missingReadings(drive) {
-    return Drives.used(drive.trip)
-      ? h("p", { class: "hint" }, "Your readings show no battery or gas used, so this is worked out from your car’s rated range instead.")
-      : h("p", {}, h("a", { href: `#/${readingsPath(drive)}` }, "Enter the battery and fuel levels"), " to get the real cost and economy.");
+    const used = Drives.used(trip);
+    return [
+      drive.quote
+        ? null
+        : group({
+          header: measured ? "Cost, from your readings" : "Estimated cost",
+          footer: measured
+            ? null
+            : used
+              ? "Your readings show no battery or gas used, so this is worked out from your car’s rated range instead."
+              : "Enter the battery and fuel levels to get the real cost and economy."
+        },
+        h("p", { class: "row cost-total" }, money(cost.total)),
+        measured || used ? null : h("a", { class: "row tinted plain", href: `#/${readingsPath(drive)}` }, "Enter the battery and fuel levels")),
+      measured ? economyReadout(cost.kmPerKwh, cost.litresPer100, "not used") : null,
+      group({ footer: measured ? measuredNotes(trip, cost) : null },
+        h("dl", {},
+          fact(`Electric, ${distanceText(cost.electricKm * 1000)}`, money(cost.electric)),
+          fact(`Gas, ${distanceText(cost.gasKm * 1000)}`, money(cost.gas)),
+          fact("Battery", measured
+            ? `${plain(trip.battery)}% to ${plain(trip.battery_end)}%, ${cost.kwh.toFixed(1)} kWh`
+            : `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`),
+          measured ? fact("Fuel", `${trip.fuel_start}% to ${trip.fuel_end}%, ${cost.litres.toFixed(1)} L`) : null)),
+      group({ header: "Worked out with" },
+        h("a", { class: "row", href: link, "aria-label": `${trip.car}, last charged at ${trip.charger}, gas at ${price(trip.gas_price)} per L. Change` },
+          stack(trip.car, `Last charged at ${trip.charger}`, `Gas at ${price(trip.gas_price)} per L`),
+          h("span", { class: "value" }, "Change")))
+    ];
   }
 
   // How far to trust the numbers.
@@ -1366,7 +1457,7 @@
 
   function deleteButton(drive) {
     const word = drive.quote ? "quote" : "drive";
-    return h("button", { type: "button", class: "quiet danger start-over", onclick: async () => {
+    return destroyRow(h("button", { type: "button", class: "row danger", onclick: async () => {
       if (!confirm(`Delete this ${word}?`)) {
         return;
       }
@@ -1377,12 +1468,18 @@
       } catch (_error) {
         alert("Your browser couldn’t delete it. Please try again.");
       }
-    } }, `Delete this ${word}`);
+    } }, `Delete this ${word}`));
   }
 
   // ---------------------------------------------------------------- Google Maps key
 
   // What to show when Google Maps can't be used.
+  // Turns a status line into a warning about it.
+  function showProblem(status, error) {
+    status.className = "notice warning";
+    status.replaceChildren(h("div", {}, mapsProblem(error)));
+  }
+
   function mapsProblem(error) {
     const { message, aboutKey } = GoogleMaps.explain(error);
     return aboutKey
@@ -1401,13 +1498,13 @@
       location.reload(); // Google Maps can only be loaded with one key at a time
     };
     const input = h("input", {
-      id: "mapsKey", name: "mapsKey", type: "password", autocomplete: "off", spellcheck: "false", "aria-describedby": "mapsKey-error"
+      id: "mapsKey", name: "mapsKey", type: "password", autocomplete: "off", spellcheck: "false", placeholder: "Paste it here", "aria-describedby": "mapsKey-error"
     });
     const error = h("p", { class: "error", id: "mapsKey-error" });
     return [
-      backLink("backup"),
+      backLink("backup", "Settings"),
       title("Google Maps key"),
-      h("p", {}, has ? "This device has a key saved." : "Maps and quotes come from Google, which needs a key from your own Google account."),
+      h("p", { class: "subtitle" }, has ? "This device has a key saved." : "Maps and quotes come from Google, which needs a key from your own Google account."),
       h("form", { novalidate: true, onsubmit: (event) => {
         event.preventDefault();
         const value = input.value.trim();
@@ -1419,15 +1516,15 @@
         }
         save(value);
       } },
-      h("div", { class: "field" }, h("label", { for: "mapsKey" }, has ? "New key" : "Key"), h("div", { class: "entry" }, input), error),
+      group({ footer: "The key is saved only in this browser and sent only to Google. It isn’t part of this website, and it’s left out of exports. Enter it again on each device you use." },
+        h("div", { class: "row field text" }, h("label", { for: "mapsKey" }, has ? "New key" : "Key"), h("div", { class: "entry" }, input), error)),
       h("div", { class: "actions" },
-        h("button", { type: "submit" }, has ? "Replace the key" : "Save the key"),
-        has ? h("button", { type: "button", class: "quiet danger", onclick: () => {
-          if (confirm("Remove the key from this device?")) {
-            save("");
-          }
-        } }, "Remove") : null)),
-      h("p", { class: "hint after-sign" }, "The key is saved only in this browser and sent only to Google. It isn’t part of this website, and it’s left out of exports. Enter it again on each device you use.")
+        h("button", { type: "submit" }, has ? "Replace the key" : "Save the key")),
+      has ? destroyRow(h("button", { type: "button", class: "row danger", onclick: () => {
+        if (confirm("Remove the key from this device?")) {
+          save("");
+        }
+      } }, "Remove the key")) : null)
     ];
   }
 
@@ -1436,10 +1533,10 @@
   const lastQuote = { from: "", to: "", battery: "" }; // what was typed, for this visit
 
   function quoteScreen() {
-    const status = h("p", { class: "signal", role: "status" });
+    const status = h("div", { class: "signal", role: "status" });
     return [
       title("Where are you going?"),
-      GoogleMaps.key() ? null : h("p", { class: "notice" }, "Quotes need a Google Maps key on this device. ", h("a", { href: "#/key" }, "Add a key")),
+      GoogleMaps.key() ? null : noticeCard({}, "Quotes need a Google Maps key on this device. ", h("a", { href: "#/key" }, "Add a key")),
       canEstimate()
         ? tripForm({
           places: [
@@ -1458,14 +1555,13 @@
                 go(`quotes/${quote.id}`);
               }
             } catch (error) {
-              status.className = "notice warning";
-              status.replaceChildren(...mapsProblem(error));
+              showProblem(status, error);
             }
           }
         })
         : needsSetup(),
       status,
-      h("p", { class: "hint" }, "The two addresses are sent to Google Maps to find the route. Google’s ",
+      h("p", { class: "hint centred" }, "The two addresses are sent to Google Maps to find the route. Google’s ",
         h("a", { href: "https://maps.google.com/help/terms_maps/", target: "_blank", rel: "noopener" }, "terms"),
         " and ", h("a", { href: "https://policies.google.com/privacy", target: "_blank", rel: "noopener" }, "privacy policy"),
         " apply.")
@@ -1491,7 +1587,7 @@
     return record;
   }
 
-  const resultsSwitch = (showing) => h("nav", { class: "switch", "aria-label": "Results" },
+  const resultsSwitch = (showing) => h("nav", { class: "segments", "aria-label": "Results" },
     [["drives", "Drives"], ["quotes", "Quotes"]].map(([path, label]) =>
       h("a", { href: `#/${path}`, "aria-current": path === showing ? "page" : null }, label)));
 
@@ -1501,13 +1597,14 @@
       return [
         resultsSwitch("quotes"),
         title("Your quotes"),
-        quotes.length
-          ? h("ul", { class: "choices" }, quotes.map((item) => h("li", { class: "choice" },
-            h("a", { class: "pick", href: `#/quotes/${item.id}` },
-              h("strong", {}, `${item.quote.from} to ${item.quote.to}`),
-              h("span", {}, `${item.quote.total === null ? "" : `about ${money(item.quote.total)}, `}quoted ${driveDate(item)}`)))))
-          : h("p", { class: "empty" }, "No quotes yet."),
-        h("a", { class: "add", href: "#/quote" }, "Get a quote")
+        group({},
+          quotes.length
+            ? h("ul", {}, quotes.map((item) => h("li", {},
+              h("a", { class: "row", href: `#/quotes/${item.id}` },
+                stack(`${item.quote.from} to ${item.quote.to}`,
+                  `${item.quote.total === null ? "" : `about ${money(item.quote.total)}, `}quoted ${driveDate(item)}`)))))
+            : h("p", { class: "row empty" }, "No quotes yet."),
+          plusRow("#/quote", "Get a quote"))
       ];
     }
     const saved = Drives.quotes().find((other) => other.id === id);
@@ -1527,25 +1624,25 @@
     }
     const ferry = Drives.ferryDistance(item);
     const block = routeMap([item], `Map from ${item.quote.from} to ${item.quote.to}`);
-    block.classList.add("after-sign");
+    const sign = title(money(cost.total));
+    sign.dataset.nav = "Quote";
     return [
-      h("a", { class: "back", href: "#/quotes" }, "All quotes"),
-      notice ? h("p", { class: "notice", role: "status" }, notice) : null,
+      backLink("quotes", "Quotes"),
+      notice ? noticeCard({ role: "status" }, notice) : null,
       h("div", { class: `sign quote ${cost.gasKm > cost.electricKm ? "gas" : ""}` },
-        title(money(cost.total)),
+        sign,
         h("p", {}, `${item.quote.from} to ${item.quote.to}`),
         h("p", {}, `${distanceText(Drives.distance(item))}, about ${driveTime(item)} in current traffic`)),
-      changed ? h("p", { class: "hint after-sign" }, `It was ${money(before)} last time. Google may have picked a different route.`) : null,
+      changed ? h("p", { class: "hint" }, `It was ${money(before)} last time. Google may have picked a different route.`) : null,
       block,
       ferry ? h("p", { class: "hint" }, `Includes a ${distanceText(ferry)} ferry crossing. The fare isn’t in the price.`) : null,
       costBlock(item),
-      h("dl", { class: "place" },
-        h("div", {}, h("dt", {}, "From"), h("dd", {}, answer.start.address)),
-        h("div", {}, h("dt", {}, "To"), h("dd", {}, answer.end.address))),
-      h("p", { class: "hint" }, "Wrong place? ",
-        h("a", { href: "#/quote", onclick: () => {
-          Object.assign(lastQuote, { from: item.quote.from, to: item.quote.to, battery: item.trip.battery });
-        } }, "Ask again"), " with a fuller address."),
+      group({ header: "Places", footer: [["Wrong place? ", h("a", { href: "#/quote", onclick: () => {
+        Object.assign(lastQuote, { from: item.quote.from, to: item.quote.to, battery: item.trip.battery });
+      } }, "Ask again"), " with a fuller address."]] },
+        h("dl", { class: "place" },
+          h("div", { class: "row" }, h("dt", {}, "From"), h("dd", {}, answer.start.address)),
+          h("div", { class: "row" }, h("dt", {}, "To"), h("dd", {}, answer.end.address)))),
       deleteButton(item)
     ];
   }
@@ -1553,8 +1650,8 @@
   // A saved quote being opened: ask Google for its route again.
   function routeLoading(saved) {
     const { id, quote } = saved;
-    const status = h("p", { class: "signal", role: "status" }, "Getting the route…");
-    const retry = h("div", { hidden: true }, h("button", { type: "button", onclick: () => render() }, "Try again"));
+    const status = h("div", { class: "signal", role: "status" }, "Getting the route…");
+    const retry = h("div", { class: "actions", hidden: true }, h("button", { type: "button", onclick: () => render() }, "Try again"));
     GoogleMaps.directions(quote).then((answer) => {
       routesFound.set(id, answer);
       Drives.setQuote(id, { fromId: answer.start.id, toId: answer.end.id }).catch(() => {});
@@ -1562,14 +1659,13 @@
         render();
       }
     }).catch((error) => {
-      status.className = "notice warning";
-      status.replaceChildren(...mapsProblem(error));
+      showProblem(status, error);
       retry.hidden = false;
     });
     return [
-      h("a", { class: "back", href: "#/quotes" }, "All quotes"),
+      backLink("quotes", "Quotes"),
       title(`${quote.from} to ${quote.to}`),
-      quote.total === null ? null : h("p", {}, `You were quoted about ${money(quote.total)} on ${driveDate(saved)}.`),
+      quote.total === null ? null : h("p", { class: "subtitle" }, `You were quoted about ${money(quote.total)} on ${driveDate(saved)}.`),
       status,
       retry,
       deleteButton(saved)
@@ -1586,20 +1682,21 @@
       const metres = Drives.distance(drive);
       const hours = (drive.ended - drive.started) / 3600000;
       return [
-        h("a", { class: "back", href: "#/drives" }, "All drives"),
+        backLink("drives", "Drives"),
+        h("a", { class: "nav-action", href: `#/drives/${id}/name` }, drive.name ? "Rename" : "Name"),
         title(driveTitle(drive)),
-        h("p", { class: "drive-name" }, drive.name ? `${driveDate(drive)}. ` : null,
-          h("a", { href: `#/drives/${id}/name` }, drive.name ? "Rename" : "Name this drive")),
-        notice ? h("p", { class: "notice", role: "status" }, notice) : null,
-        drive.route ? h("p", { class: "notice" }, `This is an example, not a real drive: ${drive.route}.`) : null,
+        drive.name ? h("p", { class: "subtitle" }, driveDate(drive)) : null,
+        notice ? noticeCard({ role: "status" }, notice) : null,
+        drive.route ? noticeCard({}, `This is an example, not a real drive: ${drive.route}.`) : null,
         routeMap([drive], drive.name ? `Map of ${drive.name}` : `Map of your drive on ${driveDate(drive)}`),
-        h("dl", { class: "facts" },
+        group({
+          header: "Drive",
+          footer: drive.points.some((point) => point[3]) ? "GPS was lost along the dashed part, so it’s drawn and measured as a straight line." : null
+        },
+        h("dl", {},
           fact("Distance", distanceText(metres)),
           fact("Time", driveTime(drive)),
-          hours > 0 ? fact("Average speed", `${Math.round(metres / 1000 / hours)} km/h`) : null),
-        drive.points.some((point) => point[3])
-          ? h("p", { class: "hint" }, "GPS was lost along the dashed part, so it’s drawn and measured as a straight line.")
-          : null,
+          hours > 0 ? fact("Average speed", `${Math.round(metres / 1000 / hours)} km/h`) : null)),
         costBlock(drive),
         drive.route ? null : deleteButton(drive)
       ];
@@ -1608,24 +1705,53 @@
       return [
         resultsSwitch("drives"),
         title("Your drives"),
-        h("p", { class: "empty" }, "No drives recorded yet."),
-        h("a", { class: "add", href: "#/track" }, "Track a drive")
+        group({}, h("p", { class: "row empty" }, "No drives recorded yet."), plusRow("#/track", "Track a drive"))
       ];
     }
     return [
       resultsSwitch("drives"),
       title(drives[0].route ? "Example drives" : "Your drives"),
       drives[0].route
-        ? h("p", { class: "notice" }, "These are made up, to show how your drives will look. They disappear once you ",
+        ? noticeCard({}, "These are made up, to show how your drives will look. They disappear once you ",
           h("a", { href: "#/track" }, "record one"), ".")
         : null,
+      totalsBlock(drives),
       routeMap(drives, drives[0].route ? "Map of the example drives" : "Map of all your drives"),
-      h("ul", { class: "choices" }, drives.map((drive) => h("li", { class: "choice" },
-        h("a", { class: "pick", href: `#/drives/${drive.id}` },
-          h("strong", {}, driveTitle(drive)),
-          drive.name ? h("span", {}, driveDate(drive)) : null,
-          h("span", {}, [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", "))))))
+      group({},
+        h("ul", {}, drives.map((drive) => h("li", {},
+          h("a", { class: "row", href: `#/drives/${drive.id}` },
+            stack(driveTitle(drive),
+              drive.name ? driveDate(drive) : null,
+              [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", ")))))))
     ];
+  }
+
+  // What all the drives used and cost: the electricity in kWh, and the gas as L/100 km.
+  function totalsBlock(drives) {
+    const sum = Drives.totals(drives);
+    if (!sum) {
+      return null;
+    }
+    const tile = (label, value, unit, amount) => h("div", {},
+      h("span", {}, label), h("strong", {}, value), h("span", {}, unit), h("span", { class: "amount" }, amount));
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const left = drives.length - sum.drives;
+    return h("section", { class: "list" },
+      h("h2", { class: "list-header" }, "Totals"),
+      h("div", { class: "readout totals" },
+        tile("Electric", sum.kwh.toFixed(1), "kWh", money(sum.electric)),
+        sum.litres_per_100 === null
+          ? tile("Gas", "–", "not used", money(sum.gas))
+          : tile("Gas", sum.litres_per_100.toFixed(1), "L/100 km", money(sum.gas))),
+      h("p", { class: "list-footer" },
+        `${money(sum.electric + sum.gas)} in all, for ${plural(sum.drives, "drive")} and ${distanceText(sum.km * 1000)}` +
+        (sum.litres > 0 ? `, using ${sum.litres.toFixed(1)} L of gas. ` : ". ") +
+        (sum.measured === sum.drives
+          ? "All from battery and fuel readings."
+          : sum.measured
+            ? `${plural(sum.measured, "drive")} from battery and fuel readings, the rest estimated from your car’s ratings.`
+            : "Estimated from your car’s ratings, since no drive has battery and fuel readings yet.")),
+      left ? h("p", { class: "list-footer" }, `${plural(left, "drive")} without a cost estimate ${left === 1 ? "isn’t" : "aren’t"} included.`) : null);
   }
 
   const POWER = {
@@ -1670,6 +1796,144 @@
     return h("div", { class: "map-block" }, box, mapKey(drives), message);
   }
 
+  // ---------------------------------------------------------------- Installing
+
+  // Opened from the Home Screen, not in a browser tab.
+  const installed = () => matchMedia("(display-mode: standalone)").matches ||
+    matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+  const isAndroid = /android/i.test(navigator.userAgent);
+  const BAR_CLOSED_KEY = "evGas.installBarClosed"; // for this visit only, in sessionStorage
+  let installPrompt = null; // Chrome and Edge on Android offer their own install dialog
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault(); // the bar at the top asks instead
+    installPrompt = event;
+    if (location.hash === "#/install") {
+      render();
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    installPrompt = null;
+    showInstallBar();
+  });
+
+  // Shown at the top, like a Smart App Banner, unless it's installed or was closed.
+  function showInstallBar() {
+    let closed = false;
+    try {
+      closed = sessionStorage.getItem(BAR_CLOSED_KEY) === "1";
+    } catch (_error) {
+      // Storage is blocked: show it.
+    }
+    installBar.hidden = installed() || closed || location.hash === "#/install";
+  }
+
+  document.getElementById("installClose").addEventListener("click", () => {
+    try {
+      sessionStorage.setItem(BAR_CLOSED_KEY, "1");
+    } catch (_error) {
+      // Hidden until the page is opened again anyway.
+    }
+    installBar.hidden = true;
+  });
+
+  const b = (text) => h("strong", {}, text);
+
+  // The steps for each kind of phone, around simplified pictures of the screens.
+  const INSTALL_GUIDES = {
+    ios: {
+      label: "iPhone",
+      note: ["On iPhone, the installed app keeps its own copy of your data, apart from Safari. If you’ve saved cars or drives here, ",
+        h("a", { href: "#/backup" }, "export them"), " first, then import the file in the app. The Google Maps key needs entering again too."],
+      pictures: [
+        {
+          src: "install/ios-1.svg", alt: "Safari, with the More button at the bottom right ringed, and Share ringed in the menu it opens",
+          steps: [
+            ["In Safari, tap ", b("⋯"), " at the bottom right. On iOS 18 and earlier, tap ", b("Share"), " (the square with an arrow) in the bar at the bottom, and go on from step 3."],
+            ["Tap ", b("Share"), "."]
+          ]
+        },
+        {
+          src: "install/ios-2.svg", alt: "The share sheet, with Add to Home Screen ringed near the bottom",
+          steps: [["Scroll down and tap ", b("Add to Home Screen"), ". If it isn’t in the list, tap ", b("View More"), " first."]]
+        },
+        {
+          src: "install/ios-3.svg", alt: "The Add to Home Screen screen, with the Open as Web App switch on and the Add button ringed",
+          steps: [
+            ["Leave ", b("Open as Web App"), " on, so it opens full screen."],
+            ["Tap ", b("Add"), ". From now on, open it from its icon on the Home Screen."]
+          ]
+        }
+      ],
+      footer: "Chrome and Edge on iPhone can add it too, from their Share button."
+    },
+    android: {
+      label: "Android",
+      note: null,
+      pictures: [
+        {
+          src: "install/android-1.svg", alt: "Chrome, with the menu button at the top right ringed",
+          steps: [["In Chrome, tap ", b("⋮"), " at the top right."]]
+        },
+        {
+          src: "install/android-2.svg", alt: "Chrome’s menu, with Add to Home screen ringed",
+          steps: [["Tap ", b("Add to Home screen"), ". In some versions it’s called ", b("Install app"), "."]]
+        },
+        {
+          src: "install/android-3.svg", alt: "The Install app dialog, with the Install button ringed",
+          steps: [["Tap ", b("Install"), ". The app appears on your Home screen and in your list of apps."]]
+        }
+      ],
+      footer: "Other browsers, such as Samsung Internet, have a similar choice in their menu."
+    }
+  };
+
+  function installGuide(kind) {
+    const guide = INSTALL_GUIDES[kind];
+    let number = 0;
+    return [
+      guide.note ? noticeCard({}, guide.note) : null,
+      guide.pictures.map(({ src, alt, steps }) => group({},
+        h("div", { class: "guide-card" },
+          h("img", { class: "guide-picture", src, alt, width: "300", height: "400" }),
+          h("ol", { class: "steps" }, steps.map((text) => {
+            number += 1;
+            return h("li", {}, h("span", { class: "step-number", "aria-hidden": "true" }, String(number)),
+              h("span", {}, h("span", { class: "visually-hidden" }, `Step ${number}: `), text));
+          }))))),
+      h("p", { class: "hint" }, guide.footer)
+    ];
+  }
+
+  function installScreen() {
+    let kind = isAndroid ? "android" : "ios";
+    const shown = h("div", {}, installGuide(kind));
+    const radio = (value) => h("label", {},
+      h("input", { type: "radio", name: "platform", value, checked: value === kind, onchange: () => {
+        kind = value;
+        shown.replaceChildren(...installGuide(kind).flat(Infinity).filter(Boolean));
+      } }),
+      h("span", {}, INSTALL_GUIDES[value].label));
+    return [
+      backLink(cameFrom, "Back"),
+      title("Install the app"),
+      h("p", { class: "subtitle" }, "Add PHEV Trip Planner to your Home Screen. It opens full screen like any other app, and works without a connection."),
+      installed() ? noticeCard({ role: "status" }, "It’s installed: you opened it from your Home Screen.") : null,
+      installPrompt
+        ? h("div", { class: "actions install-now" }, h("button", { type: "button", onclick: async () => {
+          const offer = installPrompt;
+          installPrompt = null;
+          await offer.prompt();
+          render();
+        } }, "Install now"))
+        : null,
+      h("fieldset", { class: "segmented guide-switch" }, h("legend", { class: "visually-hidden" }, "Your phone"),
+        h("div", { class: "segments" }, radio("ios"), radio("android"))),
+      shown
+    ];
+  }
+
   function startOver() {
     Object.assign(answers, { carId: null, chargerId: null, gasPrice: null });
     if (location.hash === "#/car") {
@@ -1698,6 +1962,9 @@
     if (area === "key") {
       return keyScreen();
     }
+    if (area === "install") {
+      return installScreen();
+    }
     if (area === "track") {
       return action === "start" ? startScreen() : action === "fuel" ? startFuelScreen() : trackScreen();
     }
@@ -1715,7 +1982,7 @@
 
   function markTab(path) {
     const area = path.split("/")[0];
-    const tab = area === "quotes" ? "drives" : ["quote", "track", "drives", "backup", "key"].includes(area) ? area : "costs";
+    const tab = area === "quotes" ? "drives" : area === "key" || area === "install" ? "backup" : ["quote", "track", "drives", "backup"].includes(area) ? area : "costs";
     for (const link of tabs) {
       if (link.dataset.tab === tab) {
         link.setAttribute("aria-current", "page");
@@ -1729,25 +1996,49 @@
     liveDot.hidden = Drives.status().state !== "recording";
   }
 
+  // The back button and any action go up into the navigation bar, and the title shows
+  // there too once the large one has scrolled under it, as in iOS.
+  function showScreen(nodes) {
+    const items = nodes.flat(Infinity).filter(Boolean);
+    const inBar = (name) => items.find((node) => node.classList?.contains(name)) || null;
+    const back = inBar("back");
+    const action = inBar("nav-action");
+    navLeft.replaceChildren(...[back].filter(Boolean));
+    navRight.replaceChildren(...[action].filter(Boolean));
+    app.replaceChildren(...items.filter((node) => node !== back && node !== action));
+    const heading = app.querySelector("h1");
+    navTitle.textContent = heading ? heading.dataset.nav || heading.textContent : "";
+    titleWatch?.disconnect();
+    navBar.classList.remove("scrolled");
+    if (heading && "IntersectionObserver" in window) {
+      titleWatch = new IntersectionObserver(([entry]) => {
+        navBar.classList.toggle("scrolled", entry.boundingClientRect.top < navBar.offsetHeight && !entry.isIntersecting);
+      }, { rootMargin: `-${navBar.offsetHeight}px 0px 0px 0px` });
+      titleWatch.observe(heading);
+    }
+  }
+
   function render() {
     clearInterval(ticking);
     updateTrack = null;
+    if (!location.hash.replace(/^#\/?/, "")) {
+      // Opening the app, with no page asked for: start on Track.
+      history.replaceState(null, "", "#/track");
+    }
     const path = location.hash.replace(/^#\//, "");
     const screen = screenFor(path);
     markTab(screen ? path : "car");
-    if (path === "backup" || path === "key") {
-      backupLink.setAttribute("aria-current", "page");
-    } else {
-      backupLink.removeAttribute("aria-current");
+    showInstallBar();
+    if (path !== "install") {
       cameFrom = screen ? path : "car";
     }
     if (!screen) {
       // An unknown page, or one that needs an earlier answer first.
       history.replaceState(null, "", "#/car");
-      app.replaceChildren(...carScreen());
+      showScreen(carScreen());
       return;
     }
-    app.replaceChildren(...screen.filter(Boolean));
+    showScreen(screen);
     window.scrollTo(0, 0);
     app.querySelector("h1").focus({ preventScroll: true });
     notice = "";
@@ -1766,11 +2057,9 @@
     }
   });
 
-  document.getElementById("homeLink").addEventListener("click", (event) => {
-    event.preventDefault();
-    startOver();
-  });
   window.addEventListener("hashchange", render);
+  // Safari only shows a pressed row as pressed if something listens for touches.
+  document.addEventListener("touchstart", () => {}, { passive: true });
 
   Promise.all([loadDefaults(), Drives.load().then(() => { drivesLoaded = true; }, () => {})]).then(() => {
     setAsideDamaged();

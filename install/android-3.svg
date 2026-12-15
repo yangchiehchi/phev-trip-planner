@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" font-family="-apple-system, system-ui, Roboto, sans-serif">
+<style>.t{font-size:13px;fill:#000}.s{font-size:11px;fill:#6c6c70}.b{font-weight:600}.tint{fill:#0a7d5e}.ring{fill:none;stroke:#0a7d5e;stroke-width:3}.tap{fill:#0a7d5e;fill-opacity:.22;stroke:#0a7d5e;stroke-width:2}.n{font-size:12px;font-weight:700;fill:#fff;text-anchor:middle}</style>
+<rect x="6" y="6" width="288" height="388" rx="44" fill="#1c1c1e"/>
+<clipPath id="screen"><rect x="14" y="14" width="272" height="372" rx="37"/></clipPath>
+<g clip-path="url(#screen)">
+<rect x="14" y="14" width="272" height="372" fill="#f2f2f7"/>
+<rect x="34" y="62" width="150" height="16" rx="4" fill="#000" opacity=".85"/>
+<rect x="34" y="94" width="232" height="70" rx="16" fill="#fff"/>
+<rect x="50" y="110" width="90" height="9" rx="3" fill="#c7c7cc"/><rect x="50" y="138" width="130" height="9" rx="3" fill="#c7c7cc"/>
+<rect x="34" y="176" width="232" height="44" rx="22" fill="#0a7d5e"/>
+<rect x="14" y="14" width="272" height="372" fill="#000" opacity=".4"/>
+<rect x="34" y="120" width="232" height="168" rx="26" fill="#fff"/>
+<text x="54" y="156" style="font-size:17px" class="t">Install app</text>
+<rect x="54" y="174" width="40" height="40" rx="8.8" fill="#0f6b53"/>
+<rect x="62.0" y="182.0" width="24.0" height="24.0" rx="4.4" fill="none" stroke="#fff" stroke-width="2.4"/>
+<rect x="66.0" y="193.2" width="16.0" height="2.4" fill="#f0c040"/>
+<text x="106" y="190" class="t">PHEV Trip Planner</text><text x="106" y="206" class="s">yangchiehchi.github.io</text>
+<text x="120" y="260" class="t tint b">Cancel</text>
+<rect x="196" y="240" width="58" height="30" rx="15" fill="#0a7d5e"/><text x="225" y="260" class="t b" style="fill:#fff" text-anchor="middle">Install</text>
+<rect x="191" y="235" width="68" height="40" rx="20" class="ring"/>
+<circle cx="258" cy="232" r="11" fill="#0a7d5e"/><text x="258" y="236" class="n">3</text>
+</g>
+</svg>

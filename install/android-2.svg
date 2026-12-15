@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" font-family="-apple-system, system-ui, Roboto, sans-serif">
+<style>.t{font-size:13px;fill:#000}.s{font-size:11px;fill:#6c6c70}.b{font-weight:600}.tint{fill:#0a7d5e}.ring{fill:none;stroke:#0a7d5e;stroke-width:3}.tap{fill:#0a7d5e;fill-opacity:.22;stroke:#0a7d5e;stroke-width:2}.n{font-size:12px;font-weight:700;fill:#fff;text-anchor:middle}</style>
+<rect x="6" y="6" width="288" height="388" rx="44" fill="#1c1c1e"/>
+<clipPath id="screen"><rect x="14" y="14" width="272" height="372" rx="37"/></clipPath>
+<g clip-path="url(#screen)">
+<rect x="14" y="14" width="272" height="372" fill="#f2f2f7"/>
+<rect x="14" y="14" width="272" height="86" fill="#fff"/>
+<rect x="58" y="50" width="152" height="30" rx="15" fill="#eef0f3"/>
+<rect x="96" y="40" width="182" height="290" rx="14" fill="#fff" stroke="#00000018"/>
+<text x="114" y="72" class="t">New tab</text>
+<text x="114" y="104" class="t">New Incognito tab</text>
+<text x="114" y="136" class="t">History</text>
+<text x="114" y="168" class="t">Downloads</text>
+<text x="114" y="200" class="t">Bookmarks</text>
+<text x="114" y="232" class="t b">Add to Home screen</text>
+<rect x="102" y="214" width="170" height="28" rx="10" class="ring"/>
+<circle cx="96" cy="214" r="11" fill="#0a7d5e"/><text x="96" y="218" class="n">2</text>
+<text x="114" y="264" class="t">Desktop site</text>
+<text x="114" y="296" class="t">Settings</text>
+</g>
+</svg>

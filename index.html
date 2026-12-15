@@ -2,34 +2,65 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#0f6b53">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Trip Planner">
+    <meta name="format-detection" content="telephone=no">
     <meta name="description" content="See what a trip costs in your plug-in hybrid, whether charging or gas is cheaper, and keep a map of your drives.">
     <title>PHEV Trip Planner</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <link rel="icon" href="icons/icon-192.png">
-    <link rel="stylesheet" href="styles.css?v=2">
+    <link rel="stylesheet" href="styles.css?v=3">
   </head>
   <body>
-    <header class="app-header">
-      <a class="brand" href="#/car" id="homeLink">
-        <img src="icons/icon-192.png" alt="" width="36" height="36">
-        <span>PHEV Trip Planner</span>
-      </a>
-      <a class="header-button" href="#/backup" id="backupLink">Import / export</a>
+    <!-- Shown in a browser tab, not once installed: like an iOS Smart App Banner -->
+    <aside class="install-bar" id="installBar" aria-label="Install the app" hidden>
+      <button type="button" class="install-close" id="installClose" aria-label="Hide until next time">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg>
+      </button>
+      <img src="icons/icon-192.png" alt="" width="40" height="40">
+      <p class="stack"><strong>PHEV Trip Planner</strong><span>Add it to your Home Screen</span></p>
+      <a class="install-open" href="#/install">Install App</a>
+    </aside>
+    <!-- The navigation bar: a back button, and the title once the large one scrolls away -->
+    <header class="nav-bar" id="navBar">
+      <div class="nav-side" id="navLeft"></div>
+      <p class="nav-title" id="navTitle" aria-hidden="true"></p>
+      <div class="nav-side end" id="navRight"></div>
     </header>
-    <nav class="tabs" aria-label="Main">
-      <a href="#/car" data-tab="costs">Costs</a>
-      <a href="#/quote" data-tab="quote">Quote</a>
-      <a href="#/track" data-tab="track">Track <i class="live" id="liveDot" role="img" aria-label="recording" hidden></i></a>
-      <a href="#/drives" data-tab="drives">Results</a>
-    </nav>
     <main id="app"></main>
+    <nav class="tab-bar" aria-label="Main">
+      <a href="#/car" data-tab="costs">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="11.2" class="line"/><path d="M17.6 10.4c-.5-1.3-1.9-2.2-3.7-2.2-2.1 0-3.6 1.1-3.6 2.7 0 3.9 7.6 1.9 7.6 5.9 0 1.7-1.6 2.9-3.9 2.9-1.9 0-3.4-.9-3.9-2.4M14 5.8v16.4" class="line"/></svg>
+        <span>Costs</span>
+      </a>
+      <a href="#/quote" data-tab="quote">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 25.5s8.6-8 8.6-14.2a8.6 8.6 0 0 0-17.2 0c0 6.2 8.6 14.2 8.6 14.2z" class="line"/><circle cx="14" cy="11.3" r="3.1" class="line"/></svg>
+        <span>Quote</span>
+      </a>
+      <a href="#/track" data-tab="track">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M24.2 3.8 3.6 12.4c-.8.3-.7 1.4.1 1.6l9 2.3 2.3 9c.2.8 1.3.9 1.6.1z" class="line"/></svg>
+        <i class="live" id="liveDot" role="img" aria-label="recording" hidden></i>
+        <span>Track</span>
+      </a>
+      <a href="#/drives" data-tab="drives">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M10.5 7.5h13M10.5 14h13M10.5 20.5h13" class="line"/><circle cx="5.5" cy="7.5" r="1.6"/><circle cx="5.5" cy="14" r="1.6"/><circle cx="5.5" cy="20.5" r="1.6"/></svg>
+        <span>Results</span>
+      </a>
+      <a href="#/backup" data-tab="backup">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.4" class="teeth"/><circle cx="14" cy="14" r="7.4" class="line"/><circle cx="14" cy="14" r="3" class="line"/></svg>
+        <span>Settings</span>
+      </a>
+    </nav>
     <noscript>This page needs JavaScript to run.</noscript>
     <script src="drives.js" defer></script>
     <script src="examples.js" defer></script>
     <script src="google_maps.js" defer></script>
-    <script src="app.js?v=2" defer></script>
+    <script src="app.js?v=3" defer></script>
   </body>
 </html>

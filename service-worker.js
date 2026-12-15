@@ -1,17 +1,23 @@
 // Always try the network first, so updates show up right away.
 // The saved copies are only used when offline.
-const CACHE_NAME = "ev-gas-calculator-v8";
+const CACHE_NAME = "ev-gas-calculator-v10";
 const APP_SHELL = [
   "./",
-  "./styles.css?v=2",
-  "./app.js?v=2",
+  "./styles.css?v=3",
+  "./app.js?v=3",
   "./drives.js",
   "./examples.js",
   "./google_maps.js",
   "./manifest.webmanifest",
   "./ev_gas_defaults.conf?v=2",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
+  "./install/ios-1.svg",
+  "./install/ios-2.svg",
+  "./install/ios-3.svg",
+  "./install/android-1.svg",
+  "./install/android-2.svg",
+  "./install/android-3.svg"
 ];
 
 self.addEventListener("install", (event) => {
