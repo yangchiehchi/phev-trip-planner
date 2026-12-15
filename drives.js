@@ -57,6 +57,12 @@ window.Drives = (function () {
   const put = (drive) => inStore("readwrite", (store) => store.put(drive));
   const erase = (id) => inStore("readwrite", (store) => store.delete(id));
 
+  // Every drive and quote, for resetting the app. Not while one is being recorded.
+  async function eraseAll() {
+    await inStore("readwrite", (store) => store.clear());
+    finished = [];
+  }
+
   function isPoint(point) {
     return Array.isArray(point) && point.slice(0, 3).length === 3 && point.every(Number.isFinite) &&
       Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180 && point[2] >= 0;
@@ -524,7 +530,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, totals, stretches,
+    load, remove, eraseAll, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, totals, stretches,
     list: () => finished.filter((drive) => !drive.quote),
     quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,

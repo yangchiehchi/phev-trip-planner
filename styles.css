@@ -424,6 +424,9 @@ button.row {
 }
 
 button.row.danger, .list-body > button.danger { justify-content: center; color: var(--red); }
+.row.tinted, button.row.tinted { color: var(--tint); }
+button.row.setting:not(.tinted) { color: var(--label); }
+button.row.setting:disabled { opacity: 1; }
 
 .empty { color: var(--secondary); }
 

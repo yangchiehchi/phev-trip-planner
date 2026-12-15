@@ -36,7 +36,7 @@ Opening a quote uses two address lookups, one route and one map. Every other map
 
 The Settings tab saves the cars, chargers, last gas price, drives and quotes to a `.json` file and loads them back. Importing replaces the cars and chargers in the browser, after asking, and adds the drives and quotes to the ones already there. If saved data turns out to be damaged, the page keeps what it can read, says so, and leaves the original under `<key>.damaged` in local storage.
 
-Opened in a browser tab, the page shows a bar at the top with an Install App button, which leads to steps for iPhone and Android, with pictures. Opened from the Home Screen, it doesn't. The version number is under Settings > About. On iPhone, an installed web app keeps its own storage, apart from Safari, so the steps say to export and import the data.
+Opened in a browser tab, the page shows a bar at the top with an Install App button, which leads to steps for iPhone and Android, with pictures. Opened from the Home Screen, it doesn't. The version number is under Settings > About, which also checks the website for a newer one. If there is one, Update reloads the app without its saved offline copy. The data isn't touched. Reset App, at the bottom of Settings, deletes everything saved on that device (local storage keys starting `evGas` and the `evGas` database) after asking, and starts again as on a first visit. On iPhone, an installed web app keeps its own storage, apart from Safari, so the steps say to export and import the data.
 
 The Results tab shows totals for all the drives: the electricity in kWh and what it cost, and the gas in L/100 km and what it cost. Drives with battery and fuel readings count what they really used. The rest count the estimate.
 

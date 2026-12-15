@@ -1,6 +1,6 @@
 // Always try the network first, so updates show up right away.
 // The saved copies are only used when offline.
-const CACHE_NAME = "ev-gas-calculator-v10";
+const CACHE_NAME = "ev-gas-calculator-v11";
 const APP_SHELL = [
   "./",
   "./styles.css?v=3",
@@ -38,7 +38,9 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) {
+  const url = new URL(request.url);
+  // Checks for a new version (app.js?check=…) always go to the network, and aren't kept.
+  if (request.method !== "GET" || url.origin !== self.location.origin || url.searchParams.has("check")) {
     return;
   }
   const isPage = request.mode === "navigate";

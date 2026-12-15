@@ -15,7 +15,7 @@ PHEV Trip Planner (formerly EV_GAS_COMPARE): a web page for planning, tracking a
 - `examples.js` has made-up drives for the Results tab, shown only until a real one is recorded.
 - `service-worker.js` keeps copies for offline use. If you rename a file or change its `?v=` number, update `APP_SHELL` there too.
 - `install/` has the pictures for the install instructions: simplified drawings of Safari and Chrome, not real screenshots.
-- `APP_VERSION` at the top of `app.js` is shown under Settings > About. Raise it with each change that goes to `main`.
+- `APP_VERSION` at the top of `app.js` is shown under Settings > About. Raise it with each change that goes to `main`: phones only offer an update when the live number is higher. Settings reads it from the live `app.js`, so keep it on one line as `const APP_VERSION = "x.y.z";`.
 
 Keep the project flat unless the script grows enough to justify splitting helpers or tests into separate directories.
 

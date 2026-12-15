@@ -3,8 +3,9 @@
 
   // ---------------------------------------------------------------- Saved data
 
-  // Shown under Settings > About. Raise it with each change to the live page.
-  const APP_VERSION = "2.0.1";
+  // Shown under Settings > About. Raise it with each change to the live page. Keep it
+  // on one line like this: Settings finds the live version by reading it from app.js.
+  const APP_VERSION = "2.1.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -764,6 +765,7 @@
 
     return [
       title("Settings"),
+      updatedNotice(),
       group({
         header: "Export",
         footer: [
@@ -782,13 +784,163 @@
       outcome,
       group({ header: "Maps", footer: GoogleMaps.key() ? "Saved on this device. It’s never exported." : "Needed on each device for maps and quotes. It’s never exported." },
         linkRow("#/key", "Google Maps key", GoogleMaps.key() ? "Saved" : "Not added")),
-      group({ header: "About" },
+      aboutGroup(),
+      group({
+        cls: "destroy",
+        footer: "Deletes everything this app saved on this device: cars, chargers, drives, quotes, the gas price and the Google Maps key. It then starts again as new. Export first to keep a copy."
+      }, h("button", { type: "button", class: "row danger", onclick: resetApp }, "Reset App"))
+    ];
+  }
+
+  // ---------------------------------------------------------------- Reset
+
+  const RESET_KEY = "evGas.wasReset"; // in sessionStorage, across the reload
+
+  async function resetApp() {
+    if (Drives.status().state !== "idle") {
+      alert("A drive is being recorded. Stop it on the Track tab first.");
+      return;
+    }
+    if (!confirm("Reset the app? This deletes all your cars, chargers, drives and quotes on this device, and the Google Maps key. It can’t be undone.")) {
+      return;
+    }
+    try {
+      await Drives.eraseAll();
+    } catch (_error) {
+      alert("Your browser couldn’t delete the drives, so nothing was reset. Please try again.");
+      return;
+    }
+    try {
+      for (const storage of [localStorage, sessionStorage]) {
+        Object.keys(storage).filter((key) => key.startsWith("evGas")).forEach((key) => storage.removeItem(key));
+      }
+      sessionStorage.setItem(RESET_KEY, "1");
+    } catch (_error) {
+      // Storage is blocked, so nothing else was kept anyway.
+    }
+    Object.keys(memory).forEach((key) => delete memory[key]);
+    location.replace(location.pathname); // starts again from the beginning, like a first visit
+  }
+
+  // Once, after a reset: say that it worked.
+  function wasReset() {
+    try {
+      const reset = sessionStorage.getItem(RESET_KEY) === "1";
+      sessionStorage.removeItem(RESET_KEY);
+      return reset;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function aboutGroup() {
+    const update = updateRow();
+    return group({ header: "About", footer: [[update.note]] },
         h("div", { class: "row" }, h("span", {}, "Name"), h("span", { class: "value" }, "PHEV Trip Planner")),
         h("div", { class: "row" }, h("span", {}, "Version"), h("span", { class: "value" }, APP_VERSION)),
+        update.row,
         installed()
           ? h("div", { class: "row" }, h("span", {}, "Installed"), h("span", { class: "value" }, "Yes"))
-          : linkRow("#/install", "Install App", "Not installed"))
-    ];
+          : linkRow("#/install", "Install App", "Not installed"));
+  }
+
+  // ---------------------------------------------------------------- Updates
+
+  // An installed app can keep running an old copy for days, or open one saved for
+  // offline use. Settings checks the live version, and offers to load it.
+  const UPDATED_KEY = "evGas.updatedFrom"; // in sessionStorage, across the reload
+
+  // Whether version a ("2.1.0") is later than version b.
+  function isLater(a, b) {
+    const [x, y] = [a, b].map((version) => version.split(".").map(Number));
+    for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+      const gap = (x[i] || 0) - (y[i] || 0);
+      if (gap) {
+        return gap > 0;
+      }
+    }
+    return false;
+  }
+
+  // The version on the website now. The check= part keeps it out of the offline copy.
+  async function liveVersion() {
+    const response = await fetch(`app.js?check=${Date.now()}`, { cache: "no-store" });
+    const match = response.ok && (await response.text()).match(/const APP_VERSION = "(\d+(?:\.\d+)*)";/);
+    if (!match) {
+      throw new Error("No version found");
+    }
+    return match[1];
+  }
+
+  // Throws away the saved copy of the app, not the data, and loads it again.
+  async function loadLatest() {
+    try {
+      sessionStorage.setItem(UPDATED_KEY, APP_VERSION);
+    } catch (_error) {
+      // Only the message after the reload is lost.
+    }
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration();
+      await registration?.update();
+      await Promise.all((await caches.keys()).map((name) => caches.delete(name)));
+    } catch (_error) {
+      // The reload still asks the network first.
+    }
+    location.reload();
+  }
+
+  // Checks when Settings opens. Tap it to check again, or to update once there's one.
+  function updateRow() {
+    const label = h("span", {}, "Software Update");
+    const value = h("span", { class: "value" });
+    const note = h("span", { role: "status" });
+    let found = null;
+    const row = h("button", { type: "button", class: "row setting", onclick: () => (found ? update() : check()) }, label, value);
+    const update = () => {
+      row.disabled = true;
+      value.textContent = "Updating…";
+      loadLatest();
+    };
+    const check = async () => {
+      row.disabled = true;
+      value.textContent = "Checking…";
+      note.textContent = "";
+      try {
+        const live = await liveVersion();
+        if (isLater(live, APP_VERSION)) {
+          found = live;
+          row.classList.add("tinted");
+          label.textContent = `Update to Version ${live}`;
+          value.textContent = "";
+          note.textContent = `Version ${live} is out. Updating reloads the app. Your cars, drives and settings stay.`;
+        } else {
+          value.textContent = "Up to date";
+        }
+      } catch (_error) {
+        value.textContent = "Couldn’t check";
+        note.textContent = "Check your connection, then tap Software Update to try again.";
+      }
+      row.disabled = false;
+    };
+    check();
+    return { row, note };
+  }
+
+  // After an update, once: whether it worked.
+  function updatedNotice() {
+    let from = null;
+    try {
+      from = sessionStorage.getItem(UPDATED_KEY);
+      sessionStorage.removeItem(UPDATED_KEY);
+    } catch (_error) {
+      return null;
+    }
+    if (!from) {
+      return null;
+    }
+    return from === APP_VERSION
+      ? noticeCard({ class: "warning", role: "status" }, `Still on version ${APP_VERSION}. A new version can take a few minutes to reach every phone, so try again soon.`)
+      : noticeCard({ role: "status" }, `Updated to version ${APP_VERSION}.`);
   }
 
   const hasSetup = (backup) => backup.cars.length > 0 || backup.chargers.length > 0;
@@ -2072,6 +2224,9 @@
     setAsideDamaged();
     seed();
     updateAverages();
+    if (wasReset()) {
+      notice = "The app was reset. It starts again with one car and the usual chargers.";
+    }
     if (Drives.status().state === "interrupted") {
       history.replaceState(null, "", "#/track");
     }
