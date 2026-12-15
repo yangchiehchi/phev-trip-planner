@@ -4,7 +4,7 @@
   // ---------------------------------------------------------------- Saved data
 
   // Shown under Settings > About. Raise it with each change to the live page.
-  const APP_VERSION = "2.0.0";
+  const APP_VERSION = "2.0.1";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -1057,6 +1057,9 @@
     }
   }
 
+  // Most browsers let a recording keep the screen awake (see keepScreenOn in drives.js).
+  const KEEPS_SCREEN_ON = "wakeLock" in navigator;
+
   function trackScreen() {
     const { state, problem, started, travelled, current } = Drives.status();
     const warning = problem ? noticeCard({ class: "warning", role: "alert" }, TRACK_PROBLEMS[problem]) : null;
@@ -1101,7 +1104,9 @@
           h("div", {}, h("span", {}, "Time"), time)),
         h("button", { type: "button", class: "round stop", onclick: stopDrive }, "Stop"),
         signal,
-        h("p", { class: "hint" }, "Keep this page open with the screen on.")
+        h("p", { class: "hint" }, KEEPS_SCREEN_ON
+          ? "The screen stays on by itself. Locking the phone or switching apps pauses GPS."
+          : "Keep this page open with the screen on.")
       ];
     }
     return [
@@ -1109,7 +1114,9 @@
       warning,
       notice ? noticeCard({ role: "status" }, notice) : null,
       h("button", { type: "button", class: "round", onclick: () => go("track/start") }, "Start"),
-      h("p", { class: "hint" }, "Keep this page open with the screen on until you press Stop. Phones pause GPS when you lock them or switch apps."),
+      h("p", { class: "hint" }, KEEPS_SCREEN_ON
+        ? "While it records, the screen stays on by itself until you press Stop. Locking the phone or switching apps pauses GPS until you come back."
+        : "Keep this page open with the screen on until you press Stop. Phones pause GPS when you lock them or switch apps."),
       h("p", { class: "hint" }, "Your drives are saved only in this browser.")
     ];
   }

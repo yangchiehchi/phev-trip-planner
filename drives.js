@@ -355,7 +355,7 @@ window.Drives = (function () {
         wakeLock = lock;
       }
     } catch (_error) {
-      // Battery saver can refuse this. The page already says to keep the screen on.
+      // Battery saver can refuse this, and then the screen locks as usual.
     }
   }
 
