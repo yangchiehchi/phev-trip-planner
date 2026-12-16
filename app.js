@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.3.0";
+  const APP_VERSION = "2.4.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -1730,6 +1730,103 @@
     return notes;
   }
 
+  // Swipe a drive or quote row left for Delete, as on iPhone: the row slides over a red
+  // button, which asks before deleting. Swiping most of the way across asks at once.
+  // Tabbing to the button opens the row too. Example drives aren't passed in.
+  let openSwipe = null; // the row slid open, to close when another is touched
+  const SWIPE_BUTTON = 88;
+  function swipeToDelete(record, label, row) {
+    const word = record.quote ? "quote" : "drive";
+    const item = h("li", { class: "swipe" }, row);
+    let offset = 0;
+    const slide = (to) => {
+      offset = to;
+      row.style.transform = to ? `translateX(${to}px)` : "";
+      if (to) {
+        if (openSwipe && openSwipe !== close) openSwipe();
+        openSwipe = close;
+      } else if (openSwipe === close) {
+        openSwipe = null;
+      }
+    };
+    function close() { slide(0); }
+    const ask = async () => {
+      slide(-SWIPE_BUTTON);
+      if (!confirm(`Delete this ${word}?\n${label}`)) {
+        close();
+        return;
+      }
+      try {
+        await Drives.remove(record.id);
+        updateAverages();
+        render();
+      } catch (_error) {
+        close();
+        alert("Your browser couldn’t delete it. Please try again.");
+      }
+    };
+    const button = h("button", { type: "button", class: "swipe-delete", "aria-label": `Delete this ${word}: ${label}`,
+      onclick: ask, onfocus: () => slide(-SWIPE_BUTTON), onblur: (event) => {
+        if (!item.contains(event.relatedTarget)) close();
+      } }, "Delete");
+    item.append(button);
+    // A mouse dragging a link would start dragging the link instead.
+    row.setAttribute("draggable", "false");
+    row.addEventListener("dragstart", (event) => event.preventDefault());
+    let start = null;
+    let sideways = null;
+    let swiped = false;
+    row.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (openSwipe && openSwipe !== close) openSwipe();
+      start = { x: event.clientX, y: event.clientY, from: offset };
+      sideways = null;
+    });
+    row.addEventListener("pointermove", (event) => {
+      if (!start) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (sideways === null && Math.max(Math.abs(dx), Math.abs(dy)) > 8) {
+        sideways = Math.abs(dx) > Math.abs(dy);
+        if (sideways) {
+          item.classList.add("dragging");
+          row.setPointerCapture(event.pointerId);
+        }
+      }
+      if (sideways) {
+        row.style.transform = `translateX(${Math.min(0, Math.max(-item.offsetWidth, start.from + dx))}px)`;
+      }
+    });
+    const end = (event) => {
+      if (!start) return;
+      if (sideways) {
+        swiped = true;
+        item.classList.remove("dragging");
+        const moved = Math.min(0, start.from + event.clientX - start.x);
+        if (event.type === "pointercancel") slide(start.from);
+        else if (moved < -item.offsetWidth * 0.6) ask();
+        else slide(moved < -SWIPE_BUTTON / 2 ? -SWIPE_BUTTON : 0);
+      }
+      start = null;
+    };
+    row.addEventListener("pointerup", end);
+    row.addEventListener("pointercancel", end);
+    // A swipe isn't a tap, and a tap on an open row closes it instead of opening it.
+    row.addEventListener("click", (event) => {
+      if (swiped) {
+        event.preventDefault(); // the click a swipe ends with
+        swiped = false;
+      } else if (offset) {
+        event.preventDefault();
+        close();
+      }
+    });
+    return item;
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (openSwipe && !event.target.closest?.(".swipe")) openSwipe();
+  });
+
   function deleteButton(drive) {
     const word = drive.quote ? "quote" : "drive";
     return destroyRow(h("button", { type: "button", class: "row danger", onclick: async () => {
@@ -1874,7 +1971,7 @@
         title("Your quotes"),
         group({},
           quotes.length
-            ? h("ul", {}, quotes.map((item) => h("li", {},
+            ? h("ul", {}, quotes.map((item) => swipeToDelete(item, `${item.quote.from} to ${item.quote.to}`,
               h("a", { class: "row", href: `#/quotes/${item.id}` },
                 stack(`${item.quote.from} to ${item.quote.to}`,
                   `${item.quote.total === null ? "" : `about ${money(item.quote.total)}, `}quoted ${driveDate(item)}`)))))
@@ -1993,11 +2090,13 @@
       totalsBlock(drives),
       routeMap(drives, drives[0].route ? "Map of the example drives" : "Map of all your drives"),
       group({},
-        h("ul", {}, drives.map((drive) => h("li", {},
-          h("a", { class: "row", href: `#/drives/${drive.id}` },
+        h("ul", {}, drives.map((drive) => {
+          const row = h("a", { class: "row", href: `#/drives/${drive.id}` },
             stack(driveTitle(drive),
               drive.name ? driveDate(drive) : null,
-              [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", ")))))))
+              [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", ")));
+          return drive.route ? h("li", {}, row) : swipeToDelete(drive, driveTitle(drive), row);
+        })))
     ];
   }
 

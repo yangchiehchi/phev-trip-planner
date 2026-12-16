@@ -424,6 +424,29 @@ button.row {
 }
 
 button.row.danger, .list-body > button.danger { justify-content: center; color: var(--red); }
+
+/* Swipe a drive or quote left for Delete. The row slides over the button. */
+.swipe { position: relative; overflow: hidden; }
+.swipe > .row {
+  z-index: 1;
+  background: var(--cell);
+  touch-action: pan-y;
+  transition: transform 0.25s ease;
+}
+.swipe > .row:active { background: var(--pressed); }
+.swipe.dragging > .row { transition: none; }
+.swipe-delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 88px;
+  border: 0;
+  background: #d70015; /* the light-mode red in both modes, so white text stays readable */
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+}
 .row.tinted, button.row.tinted { color: var(--tint); }
 button.row.setting:not(.tinted) { color: var(--label); }
 button.row.setting:disabled { opacity: 1; }
