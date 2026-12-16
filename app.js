@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.2.0";
+  const APP_VERSION = "2.3.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -327,6 +327,8 @@
 
   const money = (value) => `$${value.toFixed(2)}`;
   const plain = (value) => String(Number(value.toFixed(4)));
+  // A gauge level, to a tenth of a percent: 90%, 90.5%.
+  const percentText = (value) => `${plain(Math.round(value * 10) / 10)}%`;
 
   // At least two decimals, more only if needed: $1.50, $1.819
   function price(value) {
@@ -505,42 +507,105 @@
   // The gauge with a slider under it. Kind is "fuel" or "battery". Capacity is the tank's
   // litres or the battery's kWh, as a function, since the car can change. Call refresh to
   // redraw it. Note, if given, makes the line under the level.
+  // The slider moves in whole percents. The − and + buttons add or take away 0.1 L of fuel
+  // or 0.1 kWh of charge, for matching the needle closely, and keep going while held.
   function levelField({ kind = "fuel", key, label, value, capacity, note }) {
     const gauge = gaugeDrawing(kind);
+    const unit = kind === "fuel" ? "L" : "kWh";
     const percent = h("strong", {});
     const litres = h("span", {});
     const extra = h("span", {});
+    let level = Math.min(100, Math.max(0, Number(value) || 0));
+    // Step "any", so a level between whole percents isn't rounded off.
     const slider = h("input", {
-      type: "range", id: key, name: key, min: "0", max: "100", step: "1", value, "aria-describedby": `${key}-error`
+      type: "range", id: key, name: key, min: "0", max: "100", step: "any", value: level, "aria-describedby": `${key}-error`
     });
-    const nudge = (by, text, name) => h("button", { type: "button", "aria-label": name, onclick: () => {
-      slider.value = Number(slider.value) + by;
+    let nudging = false;
+    const step = (direction) => {
+      const size = capacity();
+      if (!(size > 0)) return;
+      // To the next tenth that way, so an amount between tenths lands on one first.
+      const tenths = level / 100 * size * 10;
+      const amount = (direction > 0 ? Math.floor(tenths + 1e-6) + 1 : Math.ceil(tenths - 1e-6) - 1) / 10;
+      level = Math.min(100, Math.max(0, amount / size * 100));
+      slider.value = level;
+      nudging = true;
       slider.dispatchEvent(new Event("input", { bubbles: true }));
-    } }, text);
+      nudging = false;
+    };
+    const nudge = (direction, text, name) => {
+      // Held down: after a moment, again every 80 ms until let go.
+      let wait = null;
+      let repeat = null;
+      let repeated = false;
+      const stop = () => {
+        clearTimeout(wait);
+        clearInterval(repeat);
+        wait = repeat = null;
+      };
+      return h("button", {
+        type: "button", "aria-label": name,
+        onpointerdown: (event) => {
+          if (event.button !== 0) return;
+          repeated = false;
+          stop();
+          wait = setTimeout(() => {
+            repeated = true;
+            step(direction);
+            repeat = setInterval(() => step(direction), 80);
+          }, 400);
+        },
+        onpointerup: stop, onpointerleave: stop, onpointercancel: stop,
+        oncontextmenu: (event) => event.preventDefault(),
+        onclick: () => {
+          if (repeated) {
+            repeated = false; // the hold already stepped
+            return;
+          }
+          step(direction);
+        }
+      }, text);
+    };
     const error = h("p", { class: "error list-footer", id: `${key}-error`, role: "alert" });
     const node = h("section", { class: "list fuel" },
       h("label", { class: "list-header", for: key }, label),
       h("div", { class: "list-body fuel-card" },
         h("div", { class: "fuel-level" }, gauge.node,
           h("div", { class: "stack" }, percent, litres, extra,
-            h("div", { class: "stepper" }, nudge(-1, "−", `${label}: a little less`), nudge(1, "+", `${label}: a little more`)))),
+            h("div", { class: "stepper" }, nudge(-1, "−", `${label}: 0.1 ${unit} less`), nudge(1, "+", `${label}: 0.1 ${unit} more`)))),
         h("div", { class: "fuel-slider" }, h("span", { "aria-hidden": "true" }, "E"), slider, h("span", { "aria-hidden": "true" }, "F"))),
       error);
     const refresh = () => {
-      const level = Number(slider.value);
       gauge.show(level);
       slider.style.setProperty("--fill-to", `${level}%`);
-      percent.textContent = `${level}%`;
-      litres.textContent = `about ${(level / 100 * capacity()).toFixed(1)} ${kind === "fuel" ? "L" : "kWh"}`;
+      percent.textContent = percentText(level);
+      litres.textContent = `about ${(level / 100 * capacity()).toFixed(1)} ${unit}`;
       extra.textContent = note ? note(level) : "";
-      slider.setAttribute("aria-valuetext", `${level}%, ${litres.textContent}`);
+      slider.setAttribute("aria-valuetext", `${percentText(level)}, ${litres.textContent}`);
     };
+    // With step "any", the browser's own key steps are tiny: whole percents instead.
+    slider.addEventListener("keydown", (event) => {
+      const moves = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 };
+      let to = null;
+      if (event.key in moves) to = Math.round(level) + moves[event.key];
+      if (event.key === "Home") to = 0;
+      if (event.key === "End") to = 100;
+      if (to === null) return;
+      event.preventDefault();
+      slider.value = Math.min(100, Math.max(0, to));
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     slider.addEventListener("input", () => {
+      if (!nudging) {
+        // Dragged, or moved with the keyboard: whole percents.
+        level = Math.round(Number(slider.value));
+        slider.value = level;
+      }
       error.textContent = "";
       refresh();
     });
     refresh();
-    return { node, refresh, level: () => Number(slider.value), fail: (text) => {
+    return { node, refresh, level: () => level, fail: (text) => {
       error.textContent = text;
       slider.focus();
     } };
@@ -1518,7 +1583,7 @@
         kind: "battery", key: "battery_end", label: "Battery at the end", value: trip.battery_end ?? trip.battery,
         capacity: () => trip.battery_kwh, note: (end) => batteryUsedText(trip.battery, end, trip.battery_kwh)
       });
-      level.node.append(h("p", { class: "list-footer" }, `It was ${plain(trip.battery)}% at the start.`), batteryHint());
+      level.node.append(h("p", { class: "list-footer" }, `It was ${percentText(trip.battery)} at the start.`), batteryHint());
       const form = h("form", { novalidate: true, onsubmit: (event) => {
         event.preventDefault();
         saveReadings(drive, { battery_end: level.level() }, `${page}/fuel`);
@@ -1542,7 +1607,7 @@
       }
     } },
     fuel.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "See what it cost")));
-    fuel.node.append(h("p", { class: "list-footer" }, `It was ${trip.fuel_start}% at the start.`), gaugeHint());
+    fuel.node.append(h("p", { class: "list-footer" }, `It was ${percentText(trip.fuel_start)} at the start.`), gaugeHint());
     return [backLink(`${page}/battery`, "Battery"), title("How full is the tank now?"), form, skip];
   }
 
@@ -1637,9 +1702,9 @@
           fact(`Electric, ${distanceText(cost.electricKm * 1000)}`, money(cost.electric)),
           fact(`Gas, ${distanceText(cost.gasKm * 1000)}`, money(cost.gas)),
           fact("Battery", measured
-            ? `${plain(trip.battery)}% to ${plain(trip.battery_end)}%, ${cost.kwh.toFixed(1)} kWh`
-            : `${Math.round(trip.battery)}% to about ${Math.round(cost.batteryLeft)}%`),
-          measured ? fact("Fuel", `${trip.fuel_start}% to ${trip.fuel_end}%, ${cost.litres.toFixed(1)} L`) : null)),
+            ? `${percentText(trip.battery)} to ${percentText(trip.battery_end)}, ${cost.kwh.toFixed(1)} kWh`
+            : `${percentText(trip.battery)} to about ${Math.round(cost.batteryLeft)}%`),
+          measured ? fact("Fuel", `${percentText(trip.fuel_start)} to ${percentText(trip.fuel_end)}, ${cost.litres.toFixed(1)} L`) : null)),
       group({ header: "Worked out with" },
         h("a", { class: "row", href: link, "aria-label": `${trip.car}, last charged at ${trip.charger}, gas at ${price(trip.gas_price)} per L. Change` },
           stack(trip.car, `Last charged at ${trip.charger}`, `Gas at ${price(trip.gas_price)} per L`),
