@@ -11,3 +11,6 @@ phev-trip-planner-backup*.json
 *key*.js
 *key*.txt
 .env*
+
+# macOS
+.DS_Store

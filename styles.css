@@ -853,6 +853,36 @@ dd { margin: 0 0 0 auto; color: var(--secondary); text-align: right; font-varian
 .gauge .pump { stroke-width: 3; }
 .gauge text { fill: #ffffff; font-size: 48px; text-anchor: middle; dominant-baseline: central; }
 
+/* Switch: a checkbox drawn like the iPhone's, on the right of its row */
+.row.switch { justify-content: space-between; cursor: pointer; }
+input[role="switch"] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 3.2rem;
+  height: 1.95rem;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--fill-3);
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+  transition: transform 0.2s;
+}
+input[role="switch"]:checked { background: var(--tint); }
+input[role="switch"]:checked::after { transform: translateX(1.25rem); }
+input[role="switch"]:focus-visible { outline: 3px solid var(--tint); outline-offset: 2px; }
+
 /* Stepper: minus and plus in one capsule */
 .stepper {
   display: inline-grid;
