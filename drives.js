@@ -9,7 +9,10 @@ window.Drives = (function () {
   const GAP_S = 30; // no fix for this long, and moved, means part of the route is missing
   const GAP_MOVE_M = 200;
   const SAVE_EVERY_MS = 5000;
-  const LOCK_NAME = "evGas.recording";
+  const LOCK_NAME = "tripTracker.recording";
+  const DATABASE = "tripTracker";
+  const OLD_DATABASE = "evGas"; // the name until version 2.10.0
+  const MOVED_KEY = "tripTracker.drivesMoved"; // set once the old database's drives are copied
 
   // A drive is { id, started, ended, points }. Times are in ms, and ended is null
   // while recording. Each point is [latitude, longitude, seconds since the start],
@@ -32,15 +35,68 @@ window.Drives = (function () {
 
   function database() {
     opening ??= new Promise((resolve, reject) => {
-      const request = indexedDB.open("evGas", 1);
+      const request = indexedDB.open(DATABASE, 1);
       request.onupgradeneeded = () => request.result.createObjectStore("drives", { keyPath: "id" });
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
+    }).then(async (db) => {
+      await moveOldDrives(db);
+      return db;
     }).catch((error) => {
       opening = null;
       throw error;
     });
     return opening;
+  }
+
+  // Copies the drives saved under the old database name, once, then deletes that database.
+  // If it can't be read this time, it's tried again the next time the page opens.
+  async function moveOldDrives(db) {
+    try {
+      if (localStorage.getItem(MOVED_KEY)) {
+        return;
+      }
+    } catch (_error) {
+      // Storage is blocked: look for the old database each time.
+    }
+    try {
+      const old = await new Promise((resolve, reject) => {
+        let missing = false;
+        const request = indexedDB.open(OLD_DATABASE, 1);
+        request.onupgradeneeded = () => { // there's none: don't make one
+          missing = true;
+          request.transaction.abort();
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => (missing ? resolve(null) : reject(request.error));
+      });
+      if (old) {
+        const drives = old.objectStoreNames.contains("drives")
+          ? await new Promise((resolve, reject) => {
+            const request = old.transaction("drives").objectStore("drives").getAll();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          })
+          : [];
+        old.close();
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction("drives", "readwrite");
+          const store = transaction.objectStore("drives");
+          drives.forEach((drive) => store.put(drive));
+          transaction.oncomplete = resolve;
+          transaction.onabort = () => reject(transaction.error);
+          transaction.onerror = () => reject(transaction.error);
+        });
+        indexedDB.deleteDatabase(OLD_DATABASE);
+      }
+      try {
+        localStorage.setItem(MOVED_KEY, "1");
+      } catch (_error) {
+        // Then the old database, now deleted, is looked for again next time.
+      }
+    } catch (_error) {
+      // Left as it is, to try again next time. The old drives are still there.
+    }
   }
 
   async function inStore(mode, work) {
@@ -60,6 +116,7 @@ window.Drives = (function () {
   // Every drive and quote, for resetting the app. Not while one is being recorded.
   async function eraseAll() {
     await inStore("readwrite", (store) => store.clear());
+    indexedDB.deleteDatabase(OLD_DATABASE); // in case it couldn't be deleted when it was moved
     finished = [];
   }
 

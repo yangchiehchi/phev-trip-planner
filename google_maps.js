@@ -9,7 +9,7 @@ window.GoogleMaps = (function () {
 
   // The key is never part of this website. Each person enters their own, and it stays
   // in their browser. It must not be added to any file here, or to exported files.
-  const KEY = "evGas.googleMapsKey.v1";
+  const KEY = "tripTracker.googleMapsKey.v1";
 
   function key() {
     try {

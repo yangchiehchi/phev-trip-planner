@@ -5,14 +5,30 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.9.0";
+  const APP_VERSION = "2.10.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
-  const GARAGE_KEY = "evGas.garage.v1";
-  const CHARGERS_KEY = "evGas.chargers.v1";
-  const GAS_PRICE_KEY = "evGas.gasPrice.v1";
-  const TRIP_KEY = "evGas.trip.v1"; // the car and charger used for the last drive
+  const GARAGE_KEY = "tripTracker.garage.v1";
+  const CHARGERS_KEY = "tripTracker.chargers.v1";
+  const GAS_PRICE_KEY = "tripTracker.gasPrice.v1";
+  const TRIP_KEY = "tripTracker.trip.v1"; // the car and charger used for the last drive
   const OLD_SAVED_KEY = "evGasCompare.savedConfigs.v1";
+
+  // Until version 2.10.0 these names started with evGas, not tripTracker. Move anything
+  // saved under the old names before it's read. drives.js moves the drives.
+  for (const storage of [localStorage, sessionStorage]) {
+    try {
+      for (const key of Object.keys(storage).filter((name) => name.startsWith("evGas."))) {
+        const renamed = `tripTracker.${key.slice("evGas.".length)}`;
+        if (storage.getItem(renamed) === null) {
+          storage.setItem(renamed, storage.getItem(key));
+        }
+        storage.removeItem(key); // only once it's copied: setItem throws if it can't
+      }
+    } catch (_error) {
+      // Storage is blocked or full: what's left is moved next time.
+    }
+  }
 
   // Used only if ev_gas_defaults.conf can't be loaded. Keep the two the same.
   const DEFAULTS = {
@@ -1094,7 +1110,7 @@
 
   // ---------------------------------------------------------------- Reset
 
-  const RESET_KEY = "evGas.wasReset"; // in sessionStorage, across the reload
+  const RESET_KEY = "tripTracker.wasReset"; // in sessionStorage, across the reload
 
   async function resetApp() {
     if (Drives.status().state !== "idle") {
@@ -1112,7 +1128,7 @@
     }
     try {
       for (const storage of [localStorage, sessionStorage]) {
-        Object.keys(storage).filter((key) => key.startsWith("evGas")).forEach((key) => storage.removeItem(key));
+        Object.keys(storage).filter((key) => key.startsWith("tripTracker") || key.startsWith("evGas")).forEach((key) => storage.removeItem(key));
       }
       sessionStorage.setItem(RESET_KEY, "1");
     } catch (_error) {
@@ -1148,7 +1164,7 @@
 
   // An installed app can keep running an old copy for days, or open one saved for
   // offline use. Settings checks the live version, and offers to load it.
-  const UPDATED_KEY = "evGas.updatedFrom"; // in sessionStorage, across the reload
+  const UPDATED_KEY = "tripTracker.updatedFrom"; // in sessionStorage, across the reload
 
   // Whether version a ("2.1.0") is later than version b.
   function isLater(a, b) {
@@ -2923,7 +2939,7 @@
   const installed = () => matchMedia("(display-mode: standalone)").matches ||
     matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
   const isAndroid = /android/i.test(navigator.userAgent);
-  const BAR_CLOSED_KEY = "evGas.installBarClosed"; // for this visit only, in sessionStorage
+  const BAR_CLOSED_KEY = "tripTracker.installBarClosed"; // for this visit only, in sessionStorage
   let installPrompt = null; // Chrome and Edge on Android offer their own install dialog
 
   window.addEventListener("beforeinstallprompt", (event) => {
