@@ -455,6 +455,8 @@ body.selecting .tab-bar { display: none; }
 .select-bar button:disabled { color: var(--tertiary); background: none; cursor: default; }
 .select-bar .danger { color: var(--red); }
 
+[hidden] { display: none !important; }
+
 .swipe { position: relative; overflow: hidden; }
 .swipe > .row {
   z-index: 1;

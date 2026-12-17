@@ -74,24 +74,33 @@ window.Drives = (function () {
       Array.isArray(drive.points) && drive.points.length >= 2 && drive.points.every(isPoint);
   }
 
+  // A gas-only car's trip has battery_kwh 0: no battery level, charger or electricity, and
+  // a battery_end of 0 once there are readings at the end.
+  const isGasOnly = (trip) => trip.battery_kwh === 0;
+
   function isTrip(trip) {
-    return Boolean(trip) && typeof trip.car === "string" && typeof trip.charger === "string" &&
-      trip.battery >= 0 && trip.battery <= 100 && trip.kwh_price >= 0 &&
+    if (!(Boolean(trip) && typeof trip.car === "string" && typeof trip.charger === "string" && trip.kwh_price >= 0 &&
       ["battery", "battery_kwh", "ev_range_km", "fuel_economy_l100", "kwh_price", "gas_price"].every((key) => Number.isFinite(trip[key])) &&
-      ["battery_kwh", "ev_range_km", "fuel_economy_l100", "gas_price"].every((key) => trip[key] > 0);
+      trip.fuel_economy_l100 > 0 && trip.gas_price > 0)) {
+      return false;
+    }
+    return isGasOnly(trip)
+      ? trip.battery === 0 && trip.ev_range_km === 0
+      : trip.battery >= 0 && trip.battery <= 100 && trip.battery_kwh > 0 && trip.ev_range_km > 0;
   }
 
   const isPercent = (value) => Number.isFinite(value) && value >= 0 && value <= 100;
 
   // What the car's own gauges say was used, or null without a full set of readings.
-  // A battery that gained charge on the way counts as no electricity used.
+  // A battery that gained charge on the way counts as no electricity used. A gas-only car
+  // needs only the fuel.
   function used(trip) {
-    if (!isTrip(trip) || ![trip.battery_end, trip.fuel_start, trip.fuel_end].every(isPercent) ||
+    if (!isTrip(trip) || ![isGasOnly(trip) ? 0 : trip.battery_end, trip.fuel_start, trip.fuel_end].every(isPercent) ||
       !(Number.isFinite(trip.fuel_tank_l) && trip.fuel_tank_l > 0) || trip.fuel_end > trip.fuel_start) {
       return null;
     }
     return {
-      kwh: Math.max(0, trip.battery - trip.battery_end) / 100 * trip.battery_kwh,
+      kwh: isGasOnly(trip) ? 0 : Math.max(0, trip.battery - trip.battery_end) / 100 * trip.battery_kwh,
       litres: (trip.fuel_start - trip.fuel_end) / 100 * trip.fuel_tank_l
     };
   }
@@ -117,7 +126,7 @@ window.Drives = (function () {
       return null;
     }
     const { kwh, litres } = amounts;
-    const ratedElectricKm = kwh / trip.battery_kwh * trip.ev_range_km;
+    const ratedElectricKm = kwh > 0 ? kwh / trip.battery_kwh * trip.ev_range_km : 0;
     const ratedKm = ratedElectricKm + litres / trip.fuel_economy_l100 * 100;
     if (!(ratedKm > 0 && km > 0)) {
       return null; // the gauges didn't move
@@ -175,19 +184,21 @@ window.Drives = (function () {
     };
   }
 
-  // Electricity first, then gas for whatever the battery couldn't cover.
+  // Electricity first, then gas for whatever the battery couldn't cover. All gas without one.
   function estimatedCost(trip, km) {
-    const electricKm = Math.min(km, trip.ev_range_km * trip.battery / 100);
+    const gasOnly = isGasOnly(trip);
+    const electricKm = gasOnly ? 0 : Math.min(km, trip.ev_range_km * trip.battery / 100);
+    const kwh = gasOnly ? 0 : electricKm / trip.ev_range_km * trip.battery_kwh;
     const gasKm = km - electricKm;
-    const electric = electricKm / trip.ev_range_km * trip.battery_kwh * trip.kwh_price;
+    const electric = kwh * trip.kwh_price;
     const gas = gasKm * trip.fuel_economy_l100 / 100 * trip.gas_price;
     return {
       measured: false,
       electricKm, gasKm, electric, gas,
-      kwh: electricKm / trip.ev_range_km * trip.battery_kwh,
+      kwh,
       litres: gasKm * trip.fuel_economy_l100 / 100,
       total: electric + gas,
-      batteryLeft: Math.max(0, trip.battery - electricKm / trip.ev_range_km * 100)
+      batteryLeft: gasOnly ? 0 : Math.max(0, trip.battery - electricKm / trip.ev_range_km * 100)
     };
   }
 
