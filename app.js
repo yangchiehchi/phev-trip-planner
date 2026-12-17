@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.10.1";
+  const APP_VERSION = "2.11.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "tripTracker.garage.v1";
@@ -196,7 +196,8 @@
 
   // ---------------------------------------------------------------- Backup file
 
-  const BACKUP_APP = "ev-gas-calculator"; // the old name: keep it, or older export files stop importing
+  const BACKUP_APP = "trip-tracker";
+  const OLD_BACKUP_APP = "ev-gas-calculator"; // in files exported before version 2.11.0: keep it, so they still import
 
   function backupText() {
     return JSON.stringify({
@@ -229,7 +230,7 @@
     } catch (_error) {
       // Handled by the check below.
     }
-    if (!data || data.app !== BACKUP_APP || !Array.isArray(data.cars) || !Array.isArray(data.chargers)) {
+    if (!data || ![BACKUP_APP, OLD_BACKUP_APP].includes(data.app) || !Array.isArray(data.cars) || !Array.isArray(data.chargers)) {
       return { error: "That file wasn’t exported from this page, or it’s damaged." };
     }
     if (data.version !== 1) {
