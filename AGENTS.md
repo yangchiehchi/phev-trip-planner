@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Trip Tracker (formerly PHEV Trip Planner, and before that EV_GAS_COMPARE): a web page for planning, tracking and pricing trips in a plug-in hybrid, plus the original Bash calculator. Storage names start with `tripTracker`. Until version 2.10.0 they started with `evGas`, and `app.js` and `drives.js` move anything still saved under those names when the page opens: keep that code, or people who haven't opened the page since would lose their data. The `ev-gas-calculator` tag in export files keeps the old name on purpose, so files from every version and from the iOS and Android apps still import.
+Trip Tracker (formerly EV_GAS_COMPARE): a web page for planning, tracking and pricing trips in a plug-in hybrid, plus the original Bash calculator. Storage names start with `tripTracker`. Until version 2.10.0 they started with `evGas`, and `app.js` and `drives.js` move anything still saved under those names when the page opens: keep that code, or people who haven't opened the page since would lose their data. The `ev-gas-calculator` tag in export files keeps the old name on purpose, so files from every version and from the iOS and Android apps still import.
 
 - `ev_gas_compare.sh` is the interactive CLI application.
 - `ev_gas_defaults.conf` stores startup defaults, including gas price, fuel economy, battery size, EV range, charger speed, and billing mode.
