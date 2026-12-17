@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.4.0";
+  const APP_VERSION = "2.5.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -366,7 +366,6 @@
   let ticking = 0;
   let lastBattery = null; // these two, so they aren't asked twice if recording couldn't start
   let lastFuel = null;
-  let nextTrip = null; // the first half of the answers before a drive
   // Nothing is picked until the person picks it, on every visit.
   const answers = { carId: null, chargerId: null, gasPrice: null };
   let notice = ""; // shown once, on the next screen that has a place for it
@@ -460,18 +459,21 @@
     return node;
   }
 
-  // The gauges of a Mazda CX-90 PHEV, drawn from its owner's manual: one round dial, with
-  // the fuel gauge on its right side and the high voltage battery power gauge on its left,
-  // a mirror image of each other. E at the bottom, F at the top, a mark every eighth and
-  // fine ones every 2%. In the middle, the pump with an arrow to the fuel door (left side
-  // of the car), or the battery with an arrow to the charging port (right side). The
-  // manual's blue pointer, the lowest level EV mode can use, isn't drawn: it moves with
-  // the battery's temperature and condition.
-  const GAUGE_SWEEP = 53.8; // degrees from the middle to E or F
+  // The gauges of a Mazda CX-90 PHEV, measured from photos of the car's display: one round
+  // dial, with the fuel gauge on its right side and the high voltage battery power gauge on
+  // its left. E at the bottom, F at the top, 55.7° either side of the middle, with fine
+  // ticks every 2% and purple from E up to the needle. The fuel gauge has a mark every
+  // eighth, heavier at the quarters; the battery gauge has one every 10%, heavier at half.
+  // In the middle, the pump with an arrow to the fuel door (left side of the car), or the
+  // battery with an arrow to the charging port (right side). The manual's blue pointer,
+  // the lowest level EV mode can use, isn't drawn: it moves with the battery's temperature
+  // and condition.
+  const GAUGE_SWEEP = 55.7; // degrees from the middle to E or F
+  let gauges = 0; // for each gauge's own gradient id
   const gaugeAngle = (level) => (level / 50 - 1) * GAUGE_SWEEP;
 
-  // Kind is "fuel" or "battery".
-  function gaugeDrawing(kind) {
+  // One side of the dial, round (0, 0). Kind is "fuel" or "battery".
+  function gaugeParts(kind) {
     const side = kind === "fuel" ? 1 : -1; // the right of the dial, or the left
     const at = (degrees, r) => {
       const a = degrees * Math.PI / 180;
@@ -488,31 +490,85 @@
       return svg("text", { x, y }, text);
     };
     const fine = Array.from({ length: 49 }, (_, i) => ray(gaugeAngle((i + 1) * 2), 336, 347, "fine"));
-    const eighths = [1, 2, 3, 4, 5, 6, 7].map((n) =>
-      ray(gaugeAngle(n * 12.5), n % 2 ? 313 : 317, n % 2 ? 326 : 334, n % 2 ? "eighth" : "quarter"));
-    const needle = svg("line", { x1: side * 206, y1: 0, x2: side * 318, y2: 0, class: "needle" });
-    const node = svg("svg", { viewBox: `${side === 1 ? 55 : -385} -345 330 690`, class: "gauge", "aria-hidden": "true" },
-      arc(72, 357), arc(GAUGE_SWEEP, 204), fine, eighths,
-      [-1, 1].flatMap((side) => [ray(side * GAUGE_SWEEP, 309, 347, "end"), ray(side * GAUGE_SWEEP, 204, 242, "rim")]),
+    // The marks sit inside the ring of fine ticks, apart from it.
+    const marks = (kind === "fuel"
+      ? [1, 2, 3, 4, 5, 6, 7].map((n) => [n * 12.5, n % 2 === 0])
+      : [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n * 10, n === 5]))
+      .map(([level, heavy]) => ray(gaugeAngle(level), heavy ? 298 : 300, heavy ? 318 : 312, heavy ? "major" : "minor"));
+    const needle = svg("line", { x1: side * 206, y1: 0, x2: side * 308, y2: 0, class: "needle" });
+    // From E round the rim to the level, then back along the inside.
+    const fill = svg("path", { class: "level", style: `fill: url(#gauge-fill-${++gauges})` });
+    const fillTo = (level) => {
+      const top = gaugeAngle(level);
+      const sweep = side === 1 ? 0 : 1; // anticlockwise on the right, as arc does
+      fill.setAttribute("d", `M${at(-GAUGE_SWEEP, 356)}A356 356 0 0 ${sweep} ${at(top, 356)}` +
+        `L${at(top, 204)}A204 204 0 0 ${1 - sweep} ${at(-GAUGE_SWEEP, 204)}Z`);
+    };
+    const gradient = svg("radialGradient", { id: `gauge-fill-${gauges}`, gradientUnits: "userSpaceOnUse", cx: 0, cy: 0, r: 356 },
+      svg("stop", { offset: (204 / 356).toFixed(3), "stop-color": "#342b81" }),
+      svg("stop", { offset: 1, "stop-color": "#8076cd" }));
+    const parts = [svg("defs", {}, gradient), fill,
+      arc(72, 357), arc(GAUGE_SWEEP, 204), fine, marks,
+      [-1, 1].flatMap((side) => [ray(side * GAUGE_SWEEP, 297, 345, "end"), ray(side * GAUGE_SWEEP, 204, 242, "rim")]),
       letter("F", GAUGE_SWEEP), letter("E", -GAUGE_SWEEP),
       svg("path", { d: kind === "fuel" ? PUMP : BATTERY, class: "pump" }),
-      needle);
-    return { node, show: (level) => needle.setAttribute("transform", `rotate(${-side * gaugeAngle(level)})`) };
+      needle].flat();
+    return {
+      parts,
+      show: (level) => {
+        needle.setAttribute("transform", `rotate(${-side * gaugeAngle(level)})`);
+        fillTo(level);
+      }
+    };
   }
+
+  // One gauge alone.
+  function gaugeDrawing(kind) {
+    const { parts, show } = gaugeParts(kind);
+    const node = svg("svg", { viewBox: `${kind === "fuel" ? 55 : -385} -345 330 690`, class: "gauge", "aria-hidden": "true" }, parts);
+    return { node, show };
+  }
+
+  // The whole dial, as in the car: the battery gauge on the left and the fuel gauge on the
+  // right, round the same middle, with the rings all the way round.
+  function dialDrawing() {
+    const battery = gaugeParts("battery");
+    const fuel = gaugeParts("fuel");
+    const node = svg("svg", { viewBox: "-385 -345 770 690", class: "gauge dial", "aria-hidden": "true" },
+      battery.parts, fuel.parts, [357, 204].map((r) => svg("circle", { r, class: "rim" })));
+    return { node, battery: battery.show, fuel: fuel.show };
+  }
+
+  // The gauge's own picture, small, to say which slider is which.
+  const gaugeIcon = (kind) => svg("svg", { viewBox: kind === "fuel" ? "238 -24 68 46" : "-308 -24 70 46", class: "slider-symbol", "aria-hidden": "true" },
+    svg("path", { d: kind === "fuel" ? PUMP : BATTERY }));
 
   const PUMP = "M242 0l10 -7v14zM264 18V-17q0 -3 3 -3h16q3 0 3 3V18M260 18h30M264 -2h22M286 2h4q4 0 4 4v5q0 4 4 4t4 -4V-8l-9 -10";
   // The arrow, then the battery: a box with two terminals on top, and one behind it.
   const BATTERY = "M-242 0l-10 -7v14zM-301 -12h30q3 0 3 3v18q0 3 -3 3h-30q-3 0 -3 -3v-18q0 -3 3 -3zM-298 -12v-5h6v5M-280 -12v-5h6v5M-268 -4h6v22h-36v-6";
 
-  // The gauge with a slider under it. Kind is "fuel" or "battery". Capacity is the tank's
-  // litres or the battery's kWh, as a function, since the car can change. Call refresh to
-  // redraw it. Note, if given, makes the line under the level.
+  // The controls for one level: the readout with its − and + buttons, and the slider, apart
+  // from the drawing, which show moves. Kind is "fuel" or "battery". Capacity is the tank's
+  // litres or the battery's kWh, as a function, since the car can change. Note, if given,
+  // makes the line under the level. Symbol, if given, goes before the slider, to say which
+  // gauge it moves. The battery's percentage can be tapped and typed, as the car shows it
+  // exactly; the fuel gauge has only a needle.
   // The slider moves in whole percents. The − and + buttons add or take away 0.1 L of fuel
   // or 0.1 kWh of charge, for matching the needle closely, and keep going while held.
-  function levelField({ kind = "fuel", key, label, value, capacity, note }) {
-    const gauge = gaugeDrawing(kind);
+  function levelControls({ kind = "fuel", key, label, value, capacity, note, show, symbol }) {
     const unit = kind === "fuel" ? "L" : "kWh";
-    const percent = h("strong", {});
+    const typed = kind === "battery"
+      ? h("input", {
+        class: "percent-input", inputmode: "decimal", enterkeyhint: "done", autocomplete: "off",
+        "aria-label": `${label}, in percent`
+      })
+      : null;
+    const percent = h("strong", {}, typed, typed ? h("span", { class: "percent-sign", "aria-hidden": "true" }, "%") : null);
+    // As wide as what's in it: digits are 1ch each, and a point is much narrower.
+    const fit = () => {
+      const points = (typed.value.match(/[.,]/g) || []).length;
+      typed.style.width = `${Math.max(1, typed.value.length - points) + points * 0.35 + 0.1}ch`;
+    };
     const litres = h("span", {});
     const extra = h("span", {});
     let level = Math.min(100, Math.max(0, Number(value) || 0));
@@ -567,18 +623,20 @@
       }, text);
     };
     const error = h("p", { class: "error list-footer", id: `${key}-error`, role: "alert" });
-    const node = h("section", { class: "list fuel" },
-      h("label", { class: "list-header", for: key }, label),
-      h("div", { class: "list-body fuel-card" },
-        h("div", { class: "fuel-level" }, gauge.node,
-          h("div", { class: "stack" }, percent, litres, extra,
-            h("div", { class: "stepper" }, nudge(-1, "−", `${label}: 0.1 ${unit} less`), nudge(1, "+", `${label}: 0.1 ${unit} more`)))),
-        h("div", { class: "fuel-slider" }, h("span", { "aria-hidden": "true" }, "E"), slider, h("span", { "aria-hidden": "true" }, "F"))),
-      error);
+    const readout = h("div", { class: "stack" }, percent, litres, extra,
+      h("div", { class: "stepper" }, nudge(-1, "−", `${label}: 0.1 ${unit} less`), nudge(1, "+", `${label}: 0.1 ${unit} more`)));
+    const sliderRow = h("div", { class: "fuel-slider" },
+      symbol ?? null,
+      h("span", { "aria-hidden": "true" }, "E"), slider, h("span", { "aria-hidden": "true" }, "F"));
     const refresh = () => {
-      gauge.show(level);
+      show(level);
       slider.style.setProperty("--fill-to", `${level}%`);
-      percent.textContent = percentText(level);
+      if (!typed) {
+        percent.textContent = percentText(level);
+      } else if (document.activeElement !== typed) {
+        typed.value = plain(Math.round(level * 10) / 10);
+        fit();
+      }
       litres.textContent = `about ${(level / 100 * capacity()).toFixed(1)} ${unit}`;
       extra.textContent = note ? note(level) : "";
       slider.setAttribute("aria-valuetext", `${percentText(level)}, ${litres.textContent}`);
@@ -604,11 +662,73 @@
       error.textContent = "";
       refresh();
     });
+    // What was typed, kept between 0 and 100; anything else leaves the level as it was.
+    if (typed) {
+      typed.addEventListener("focus", () => typed.select());
+      typed.addEventListener("input", fit);
+      typed.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault(); // not sending the form
+          typed.blur();
+        }
+      });
+      typed.addEventListener("blur", () => {
+        const value = Number(typed.value.trim().replace(",", ".").replace(/%$/, ""));
+        if (typed.value.trim() && Number.isFinite(value)) {
+          level = Math.min(100, Math.max(0, value));
+        }
+        // As the buttons do, so the rest of the form hears of it and it isn't rounded.
+        slider.value = level;
+        nudging = true;
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+        nudging = false;
+      });
+    }
     refresh();
-    return { node, refresh, level: () => level, fail: (text) => {
+    return { readout, sliderRow, error, refresh, level: () => level, fail: (text) => {
       error.textContent = text;
       slider.focus();
     } };
+  }
+
+  // The gauge with its controls under it, alone in its group.
+  function levelField({ kind = "fuel", key, label, value, capacity, note }) {
+    const gauge = gaugeDrawing(kind);
+    const controls = levelControls({ kind, key, label, value, capacity, note, show: gauge.show });
+    const node = h("section", { class: "list fuel" },
+      h("label", { class: "list-header", for: key }, label),
+      h("div", { class: "list-body fuel-card" },
+        h("div", { class: "fuel-level" }, gauge.node, controls.readout),
+        controls.sliderRow),
+      controls.error);
+    return { ...controls, node };
+  }
+
+  // The battery and the fuel, asked together on the whole dial as the car shows them: the
+  // battery on the left and the fuel on the right, each with its readout and slider under
+  // its side. When is "at the start" or "at the end"; battery and fuel each take key,
+  // value, capacity and note, as levelField does. Hint, if given, goes under them.
+  function levelsField({ when, battery, fuel, hint }) {
+    const dial = dialDrawing();
+    const batteryControls = levelControls({ ...battery, kind: "battery", label: `Battery ${when}`, show: dial.battery, symbol: gaugeIcon("battery") });
+    const fuelControls = levelControls({ ...fuel, kind: "fuel", label: `Fuel ${when}`, show: dial.fuel, symbol: gaugeIcon("fuel") });
+    const node = h("section", { class: "list fuel" },
+      h("p", { class: "list-header" }, `Battery and fuel ${when}`),
+      h("div", { class: "list-body fuel-card levels" },
+        dial.node,
+        h("div", { class: "levels-readouts" }, batteryControls.readout, fuelControls.readout),
+        batteryControls.sliderRow, fuelControls.sliderRow),
+      batteryControls.error, fuelControls.error,
+      hint ? h("p", { class: "list-footer" }, hint) : null);
+    return {
+      node,
+      battery: batteryControls,
+      fuel: fuelControls,
+      refresh: () => {
+        batteryControls.refresh();
+        fuelControls.refresh();
+      }
+    };
   }
 
   const fuelUsedText = (start, end, tank) => end > start ? "more than at the start" : `${((start - end) / 100 * tank).toFixed(1)} L used`;
@@ -1365,7 +1485,9 @@
 
   // Asked before each drive, and again if you correct a drive afterwards. Readings adds
   // the fuel at the start, and a switch for the battery and fuel at the end.
-  function tripForm({ trip, battery, submit, onsave, remember = true, places = [], readings = false }) {
+  // Fuel, given before a drive, asks for the fuel at the start beside the battery.
+  function tripForm({ trip, battery, fuel, submit, onsave, remember = true, places = [], readings = false }) {
+    const asksFuel = Number.isFinite(fuel);
     const cars = list(GARAGE_KEY);
     const chargers = list(CHARGERS_KEY);
     const used = read(TRIP_KEY) || {};
@@ -1422,7 +1544,7 @@
         kwh_price: compare(chosenCar, chosenCharger, values.gas_price).chargeCost / chosenCar.battery_kwh,
         gas_price: values.gas_price,
         fuel_tank_l: chosenCar.fuel_tank_l,
-        ...(finished || (readings && Number.isFinite(trip?.fuel_start)) ? { fuel_start: fuelStart.level() } : {}),
+        ...(finished || asksFuel || (readings && Number.isFinite(trip?.fuel_start)) ? { fuel_start: fuelStart.level() } : {}),
         ...(finished ? { battery_end: batteryEnd.level(), fuel_end: fuelEnd.level() } : {})
       }, values);
       button.disabled = false;
@@ -1437,30 +1559,34 @@
     const tank = () => chosen().fuel_tank_l;
     const kwh = () => chosen().battery_kwh;
     const startBattery = battery ?? trip?.battery ?? usualBattery();
-    const level = levelField({ kind: "battery", key: "battery", label: "Battery at the start", value: startBattery, capacity: kwh });
-    if (!readings) {
+    const startLevel = fuel ?? trip?.fuel_start ?? usualFuel();
+    // With the fuel, both on the whole dial, as the car shows them.
+    const starts = readings || asksFuel
+      ? levelsField({
+        when: "at the start", hint: asksFuel ? LEVELS_HINT : null,
+        battery: { key: "battery", value: startBattery, capacity: kwh },
+        fuel: { key: "fuel_start", value: startLevel, capacity: tank }
+      })
+      : null;
+    const level = starts?.battery ?? levelField({ kind: "battery", key: "battery", label: "Battery at the start", value: startBattery, capacity: kwh });
+    if (!starts) {
       level.node.append(batteryHint());
     }
-    const startLevel = trip?.fuel_start ?? usualFuel();
-    const fuelStart = readings ? levelField({ key: "fuel_start", label: "Fuel at the start", value: startLevel, capacity: tank }) : null;
+    const fuelStart = starts?.fuel ?? null;
     // The readings at the end: shown once the switch is on, and only used then.
     const withEnd = h("input", { type: "checkbox", role: "switch", id: "with_end", checked: Number.isFinite(trip?.battery_end) });
     const endNote = h("p", { class: "list-footer" });
-    const batteryEnd = readings
-      ? levelField({
-        kind: "battery", key: "battery_end", label: "Battery at the end", value: trip?.battery_end ?? startBattery, capacity: kwh,
-        note: (end) => batteryUsedText(level.level(), end, kwh())
+    const ends = readings
+      ? levelsField({
+        when: "at the end",
+        battery: { key: "battery_end", value: trip?.battery_end ?? startBattery, capacity: kwh, note: (end) => batteryUsedText(level.level(), end, kwh()) },
+        fuel: { key: "fuel_end", value: trip?.fuel_end ?? startLevel, capacity: tank, note: (end) => fuelUsedText(fuelStart.level(), end, tank()) }
       })
       : null;
-    const fuelEnd = readings
-      ? levelField({
-        key: "fuel_end", label: "Fuel at the end", value: trip?.fuel_end ?? startLevel, capacity: tank,
-        note: (end) => fuelUsedText(fuelStart.level(), end, tank())
-      })
-      : null;
+    const batteryEnd = ends?.battery ?? null;
+    const fuelEnd = ends?.fuel ?? null;
     const showEnd = () => {
-      batteryEnd.node.hidden = !withEnd.checked;
-      fuelEnd.node.hidden = !withEnd.checked;
+      ends.node.hidden = !withEnd.checked;
       endNote.textContent = withEnd.checked
         ? "The battery and fuel used give the real cost and economy."
         : "Turn it on to enter the battery and fuel levels at the end. Without them, the cost is only an estimate.";
@@ -1471,15 +1597,13 @@
         ? group({ footer: places.map((field) => field.hint) },
           places.map(({ hint: _hint, ...field }) => textField({ ...field, longest: "200", wide: true, placeholder: "Address or place" })))
         : null,
-      level.node,
+      starts ? starts.node : level.node,
       readings
         ? [
-          fuelStart.node,
           h("section", { class: "list" },
             h("div", { class: "list-body" }, h("label", { class: "row switch", for: "with_end" }, h("span", {}, "Readings at the end"), withEnd)),
             endNote),
-          batteryEnd.node,
-          fuelEnd.node
+          ends.node
         ]
         : null,
       h("section", { class: "list" }, more),
@@ -1491,10 +1615,8 @@
       const typed = Number(form.elements.gas_price.value.trim().replace(",", ".").replace(/^\$/, ""));
       summary.textContent = `${name("trip_car")}, last charged at ${name("trip_charger")}.` +
         (isPositive(typed) ? ` Gas at ${price(typed)} per L.` : "");
-      level.refresh();
-      fuelStart?.refresh();
-      batteryEnd?.refresh();
-      fuelEnd?.refresh();
+      (starts ?? level).refresh();
+      ends?.refresh();
     }
     summarise();
     if (readings) {
@@ -1513,12 +1635,12 @@
     }
     return [
       backLink("track", "Track"),
-      title("How full is the battery?"),
+      title("How full are the battery and tank?"),
       canEstimate()
-        ? tripForm({ battery: lastBattery, submit: "Next", onsave: (trip) => {
+        ? tripForm({ battery: lastBattery, fuel: usualFuel(), submit: "Start recording", onsave: async (trip) => {
           lastBattery = trip.battery;
-          nextTrip = trip;
-          go("track/fuel");
+          lastFuel = trip.fuel_start;
+          await begin(trip);
         } })
         : needsSetup(),
       h("button", { type: "button", class: "quiet", onclick: () => begin(null) }, "Start without a cost estimate")
@@ -1536,26 +1658,8 @@
 
   // What the gauge most likely says now: the same as after the last drive.
   const usualFuel = () => lastFuel ?? Drives.list().find((drive) => Number.isFinite(drive.trip?.fuel_end))?.trip.fuel_end ?? 50;
-  const gaugeHint = () => h("p", { class: "list-footer" }, "Match the needle to your car’s gauge, parked on level ground. It’s drawn like the one in a Mazda CX-90 plug-in hybrid.");
-  const batteryHint = () => h("p", { class: "list-footer" }, "Match the needle to your car’s battery gauge, on the left of the same dial as the fuel gauge. It’s drawn like the one in a Mazda CX-90 plug-in hybrid.");
-
-  function startFuelScreen() {
-    if (Drives.status().state !== "idle" || !nextTrip) {
-      return startScreen();
-    }
-    const trip = nextTrip;
-    const fuel = levelField({ key: "fuel_start", label: "Fuel at the start", value: usualFuel(), capacity: () => trip.fuel_tank_l });
-    const form = h("form", { novalidate: true, onsubmit: async (event) => {
-      event.preventDefault();
-      form.querySelector("button[type=submit]").disabled = true;
-      lastFuel = fuel.level();
-      nextTrip = null;
-      await begin({ ...trip, fuel_start: lastFuel });
-    } },
-    fuel.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "Start recording")));
-    fuel.node.append(gaugeHint());
-    return [backLink("track/start", "Battery"), title("How full is the tank?"), form];
-  }
+  const LEVELS_HINT = "Match the needles to your car’s dial, parked on level ground: the battery on the left, the fuel on the right. It’s drawn like the one in a Mazda CX-90 plug-in hybrid. Tap the battery’s percentage to type it exactly.";
+  const batteryHint = () => h("p", { class: "list-footer" }, "Match the needle to your car’s battery gauge, on the left of the same dial as the fuel gauge. It’s drawn like the one in a Mazda CX-90 plug-in hybrid. Tap the percentage to type it exactly.");
 
   async function saveReadings(drive, readings, next) {
     try {
@@ -1567,8 +1671,8 @@
     }
   }
 
-  // The two questions after a drive: the battery, then the fuel.
-  function endScreen(id, question) {
+  // After a drive: the battery and the fuel, together as on the car's dial.
+  function endScreen(id) {
     const drive = Drives.find(id);
     if (!drive || !Drives.isTrip(drive.trip) || !Number.isFinite(drive.trip.fuel_start)) {
       return null;
@@ -1577,38 +1681,30 @@
     const page = `drives/${id}`;
     const skip = h("a", { class: "skip", href: `#/${page}` }, "Skip, and only estimate the cost");
     const saved = notice ? noticeCard({ role: "status" }, notice) : null;
-    if (question === "battery") {
-      // Starts where it was at the start, as the fuel does.
-      const level = levelField({
-        kind: "battery", key: "battery_end", label: "Battery at the end", value: trip.battery_end ?? trip.battery,
-        capacity: () => trip.battery_kwh, note: (end) => batteryUsedText(trip.battery, end, trip.battery_kwh)
-      });
-      level.node.append(h("p", { class: "list-footer" }, `It was ${percentText(trip.battery)} at the start.`), batteryHint());
-      const form = h("form", { novalidate: true, onsubmit: (event) => {
-        event.preventDefault();
-        saveReadings(drive, { battery_end: level.level() }, `${page}/fuel`);
-      } }, level.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "Next")));
-      return [saved, title("How full is the battery now?"), form, skip];
-    }
-    if (!Number.isFinite(trip.battery_end)) {
-      return endScreen(id, "battery");
-    }
     const tank = trip.fuel_tank_l;
-    const fuel = levelField({
-      key: "fuel_end", label: "Fuel at the end", value: trip.fuel_end ?? trip.fuel_start, capacity: () => tank,
-      note: (end) => fuelUsedText(trip.fuel_start, end, tank)
+    // Both start where they were at the start.
+    const levels = levelsField({
+      when: "at the end",
+      hint: `At the start, the battery was ${percentText(trip.battery)} and the fuel ${percentText(trip.fuel_start)}. ${LEVELS_HINT}`,
+      battery: {
+        key: "battery_end", value: trip.battery_end ?? trip.battery, capacity: () => trip.battery_kwh,
+        note: (end) => batteryUsedText(trip.battery, end, trip.battery_kwh)
+      },
+      fuel: {
+        key: "fuel_end", value: trip.fuel_end ?? trip.fuel_start, capacity: () => tank,
+        note: (end) => fuelUsedText(trip.fuel_start, end, tank)
+      }
     });
     const form = h("form", { novalidate: true, onsubmit: (event) => {
       event.preventDefault();
-      if (fuel.level() > trip.fuel_start) {
-        fuel.fail(FUEL_WENT_UP);
+      if (levels.fuel.level() > trip.fuel_start) {
+        levels.fuel.fail(FUEL_WENT_UP);
       } else {
-        saveReadings(drive, { fuel_end: fuel.level() }, page);
+        saveReadings(drive, { battery_end: levels.battery.level(), fuel_end: levels.fuel.level() }, page);
       }
     } },
-    fuel.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "See what it cost")));
-    fuel.node.append(h("p", { class: "list-footer" }, `It was ${percentText(trip.fuel_start)} at the start.`), gaugeHint());
-    return [backLink(`${page}/battery`, "Battery"), title("How full is the tank now?"), form, skip];
+    levels.node, h("div", { class: "actions" }, h("button", { type: "submit" }, "See what it cost")));
+    return [saved, title("How full are the battery and tank now?"), form, skip];
   }
 
   function tripScreen(id) {
@@ -2340,10 +2436,10 @@
       return installScreen();
     }
     if (area === "track") {
-      return action === "start" ? startScreen() : action === "fuel" ? startFuelScreen() : trackScreen();
+      return action === "start" || action === "fuel" ? startScreen() : trackScreen();
     }
     if (area === "drives") {
-      return id === "cost" ? tripScreen(action) : id === "name" ? nameScreen(action) : id === "battery" || id === "fuel" ? endScreen(action, id) : drivesScreen(action);
+      return id === "cost" ? tripScreen(action) : id === "name" ? nameScreen(action) : id === "battery" || id === "fuel" ? endScreen(action) : drivesScreen(action);
     }
     if (area === "quotes") {
       return id === "cost" ? tripScreen(action) : quotesScreen(action);

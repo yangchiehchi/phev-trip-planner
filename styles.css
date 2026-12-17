@@ -866,13 +866,14 @@ dd { margin: 0 0 0 auto; color: var(--secondary); text-align: right; font-varian
 
 /* Always dark, like the car's display */
 .gauge { display: block; width: 100%; height: auto; max-height: 15rem; border-radius: 16px; background: #1c1c1e; }
-.gauge :is(line, path) { fill: none; stroke: #d6d6d6; }
+.gauge :is(line, path, circle) { fill: none; stroke: #d6d6d6; }
 .gauge .rim { stroke-width: 2.5; }
 .gauge .fine { stroke: #8a8a8a; stroke-width: 2; }
-.gauge .eighth { stroke-width: 3; }
-.gauge .quarter { stroke-width: 8; }
-.gauge .end { stroke-width: 9; }
-.gauge .needle { stroke: #ffffff; stroke-width: 8; }
+.gauge .minor { stroke-width: 5; }
+.gauge .major { stroke-width: 9; }
+.gauge .end { stroke-width: 11; }
+.gauge .needle { stroke: #ffffff; stroke-width: 10; }
+.gauge .level { stroke: none; }
 .gauge .pump { stroke-width: 3; }
 .gauge text { fill: #ffffff; font-size: 48px; text-anchor: middle; dominant-baseline: central; }
 
@@ -942,6 +943,35 @@ input[role="switch"]:focus-visible { outline: 3px solid var(--tint); outline-off
 .stepper button:active { background: var(--fill); }
 
 .fuel-slider { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.75rem; margin-top: 0.75rem; color: var(--secondary); font-size: 0.765rem; font-weight: 600; }
+
+/* Battery and fuel together: the whole dial across the card, each readout under its side */
+.fuel-card.levels { padding-inline: 0.6rem; }
+.gauge.dial { max-height: none; border-radius: 20px; }
+.levels-readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin: 1rem 0.4rem 0.25rem; }
+.levels-readouts .stack { gap: 0.15rem; }
+.levels-readouts .stack:last-child { justify-items: end; text-align: right; }
+.levels-readouts .stack:last-child .stepper { justify-self: end; }
+.levels-readouts strong { font-family: ui-rounded, system-ui, sans-serif; font-size: 2.6rem; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.levels-readouts .stack span { font-size: 0.882rem; }
+.levels-readouts .stack span:empty { display: none; }
+.levels .fuel-slider { grid-template-columns: auto auto 1fr auto; margin: 0.25rem 0.4rem 0; }
+.slider-symbol { width: 1.6rem; height: auto; }
+/* The battery's percentage, typed: looks like the number, dotted underneath as a hint */
+.percent-input {
+  font: inherit;
+  color: inherit;
+  width: 3ch;
+  min-width: 1.3ch;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px dotted var(--secondary);
+  border-radius: 0;
+  background: transparent;
+  text-align: inherit;
+}
+.percent-input:focus { outline: none; border-bottom: 2px solid var(--tint); }
+.stack strong .percent-sign { color: inherit; font-size: inherit; }
+.slider-symbol path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; }
 
 /* Slider: a thin track filled in the accent colour, with a capsule to drag */
 input[type="range"] {
