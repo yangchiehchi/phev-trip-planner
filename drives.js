@@ -245,9 +245,16 @@ window.Drives = (function () {
   const setQuote = (id, changes) => update(id, (drive) => ({ ...drive, quote: { ...drive.quote, ...changes } }));
 
   async function update(id, change) {
-    const changed = change(finished.find((drive) => drive.id === id));
-    await put(changed);
-    finished = finished.map((drive) => drive.id === id ? changed : drive);
+    await updateMany([id], change);
+  }
+
+  // The same change to several drives, saved together: all of them, or none if the
+  // browser can't. Kept newest first, in case a start time changed.
+  async function updateMany(ids, change) {
+    const changed = finished.filter((drive) => ids.includes(drive.id)).map(change);
+    await inStore("readwrite", (store) => { changed.forEach((drive) => store.put(drive)); });
+    const byId = new Map(changed.map((drive) => [drive.id, drive]));
+    finished = finished.map((drive) => byId.get(drive.id) ?? drive).sort(newestFirst);
   }
 
   const newestFirst = (a, b) => b.started - a.started;
@@ -285,8 +292,13 @@ window.Drives = (function () {
   });
 
   async function remove(id) {
-    await erase(id);
-    finished = finished.filter((drive) => drive.id !== id);
+    await removeMany([id]);
+  }
+
+  // Several at once, together: all of them go, or none.
+  async function removeMany(ids) {
+    await inStore("readwrite", (store) => { ids.forEach((id) => store.delete(id)); });
+    finished = finished.filter((drive) => !ids.includes(drive.id));
   }
 
   // Adds drives from an exported file. Ones already here are left alone.
@@ -530,7 +542,7 @@ window.Drives = (function () {
   window.addEventListener("pagehide", saveProgress);
 
   return {
-    load, remove, eraseAll, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, totals, stretches,
+    load, remove, removeMany, update, updateMany, eraseAll, add, start, stop, setTrip, setName, setQuote, isDrive, isQuote, slimQuote, isTrip, distance, ferryDistance, used, cost, average, totals, stretches,
     list: () => finished.filter((drive) => !drive.quote),
     quotes: () => finished.filter(isQuote),
     find: (id) => finished.find((drive) => drive.id === id) || null,

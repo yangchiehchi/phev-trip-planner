@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.5.0";
+  const APP_VERSION = "2.6.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -329,6 +329,7 @@
   const plain = (value) => String(Number(value.toFixed(4)));
   // A gauge level, to a tenth of a percent: 90%, 90.5%.
   const percentText = (value) => `${plain(Math.round(value * 10) / 10)}%`;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   // At least two decimals, more only if needed: $1.50, $1.819
   function price(value) {
@@ -737,13 +738,13 @@
 
   // A row of a form: its name on the left and the number on the right, with a hint and
   // any error under them. Big puts a large number under its name, alone in its group.
-  function numberField({ key, label, unit, hint, value, prefix, big = false }) {
+  function numberField({ key, label, unit, hint, value, prefix, big = false, placeholder }) {
     const describedBy = [hint ? `${key}-hint` : "", `${key}-error`].filter(Boolean).join(" ");
     // As wide as what's typed, so "$" and the unit stay next to the number.
     const fit = big || Boolean(prefix);
     const input = h("input", {
       id: key, name: key, inputmode: "decimal", autocomplete: "off", enterkeyhint: "done", class: fit ? "fit" : null,
-      placeholder: fit ? (prefix ? "0.00" : "0") : "Required", value: value ?? "", "aria-describedby": describedBy
+      placeholder: placeholder ?? (fit ? (prefix ? "0.00" : "0") : "Required"), value: value ?? "", "aria-describedby": describedBy
     });
     const size = () => { input.style.width = `${Math.max((input.value || input.placeholder).length, 1) + 0.3}ch`; };
     if (fit) {
@@ -914,10 +915,13 @@
     const outcome = h("div", { role: "status" });
 
     const saveFile = () => {
+      // The local date and time to the second, such as 2026-12-16-14-30-05, so exports on
+      // one day don't clash.
       const now = new Date();
-      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+      const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
+        .map((n) => String(n).padStart(2, "0")).join("-");
       const url = URL.createObjectURL(new Blob([backupText()], { type: "application/json" }));
-      const link = h("a", { href: url, download: `phev-trip-planner-backup-${day}.json` });
+      const link = h("a", { href: url, download: `phev-trip-planner-backup-${stamp}.json` });
       document.body.append(link);
       link.click();
       link.remove();
@@ -1534,16 +1538,8 @@
       const button = form.querySelector("button[type=submit]");
       button.disabled = true; // until it's done, so it can't be sent twice
       await onsave({
-        car: chosenCar.name,
-        car_id: chosenCar.id,
-        charger: chosenCharger.name,
+        ...tripDetails(chosenCar, chosenCharger, values.gas_price),
         battery: values.battery,
-        battery_kwh: chosenCar.battery_kwh,
-        ev_range_km: chosenCar.ev_range_km,
-        fuel_economy_l100: chosenCar.fuel_economy_l100,
-        kwh_price: compare(chosenCar, chosenCharger, values.gas_price).chargeCost / chosenCar.battery_kwh,
-        gas_price: values.gas_price,
-        fuel_tank_l: chosenCar.fuel_tank_l,
         ...(finished || asksFuel || (readings && Number.isFinite(trip?.fuel_start)) ? { fuel_start: fuelStart.level() } : {}),
         ...(finished ? { battery_end: batteryEnd.level(), fuel_end: fuelEnd.level() } : {})
       }, values);
@@ -1624,6 +1620,20 @@
     }
     return form;
   }
+
+  // What a drive's cost is worked out with, from a car and a charger as they are now: the
+  // car's details, and the price of a kWh from that charger.
+  const tripDetails = (car, charger, gasPrice) => ({
+    car: car.name,
+    car_id: car.id,
+    charger: charger.name,
+    battery_kwh: car.battery_kwh,
+    ev_range_km: car.ev_range_km,
+    fuel_economy_l100: car.fuel_economy_l100,
+    kwh_price: compare(car, charger, gasPrice).chargeCost / car.battery_kwh,
+    gas_price: gasPrice,
+    fuel_tank_l: car.fuel_tank_l
+  });
 
   const canEstimate = () => list(GARAGE_KEY).length > 0 && list(CHARGERS_KEY).length > 0;
   const needsSetup = () => noticeCard({}, "To estimate what a drive costs, first save a car and a charger under ",
@@ -1736,43 +1746,13 @@
     ];
   }
 
-  function nameScreen(id) {
-    const drive = findDrive(id);
-    if (!drive || drive.quote) {
-      return null;
-    }
-    const page = `drives/${id}`;
-    const form = h("form", { novalidate: true, onsubmit: async (event) => {
-      event.preventDefault();
-      const name = form.elements.name.value.trim();
-      if (drive.route) {
-        drive.name = name; // an example: only until the page closes
-        go(page);
-        return;
-      }
-      try {
-        await Drives.setName(id, name);
-        go(page);
-      } catch (_error) {
-        alert("Your browser couldn’t save it. Please try again.");
-      }
-    } },
-    group({ footer: "Leave it empty to show only the date." },
-      textField({ key: "name", label: "Name", value: drive.name, longest: DRIVE_NAME_LENGTH, placeholder: "Optional" })),
-    h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")));
-    return [
-      backLink(page, "Drive"),
-      title(drive.name ? "Rename this drive" : "Name this drive"),
-      h("p", { class: "subtitle" }, driveDate(drive)),
-      form
-    ];
-  }
-
   const fact = (label, value) => h("div", { class: "row" }, h("dt", {}, label), h("dd", {}, value));
 
   function costBlock(drive) {
     const cost = Drives.cost(drive);
     const link = `#/${drive.quote ? "quotes" : "drives"}/${drive.id}/cost`;
+    // A recorded drive is changed all at once, on its edit screen.
+    const change = drive.quote || drive.route ? link : `#/drives/${drive.id}/edit`;
     if (!cost) {
       return group({}, h("a", { class: "row tinted plain", href: link }, "Estimate what this drive cost"));
     }
@@ -1802,7 +1782,7 @@
             : `${percentText(trip.battery)} to about ${Math.round(cost.batteryLeft)}%`),
           measured ? fact("Fuel", `${percentText(trip.fuel_start)} to ${percentText(trip.fuel_end)}, ${cost.litres.toFixed(1)} L`) : null)),
       group({ header: "Worked out with" },
-        h("a", { class: "row", href: link, "aria-label": `${trip.car}, last charged at ${trip.charger}, gas at ${price(trip.gas_price)} per L. Change` },
+        h("a", { class: "row", href: change, "aria-label": `${trip.car}, last charged at ${trip.charger}, gas at ${price(trip.gas_price)} per L. Change` },
           stack(trip.car, `Last charged at ${trip.charger}`, `Gas at ${price(trip.gas_price)} per L`),
           h("span", { class: "value" }, "Change")))
     ];
@@ -2063,8 +2043,8 @@
     if (!id) {
       const quotes = Drives.quotes();
       return [
+        title("Results"),
         resultsSwitch("quotes"),
-        title("Your quotes"),
         group({},
           quotes.length
             ? h("ul", {}, quotes.map((item) => swipeToDelete(item, `${item.quote.from} to ${item.quote.to}`,
@@ -2150,8 +2130,8 @@
       const metres = Drives.distance(drive);
       const hours = (drive.ended - drive.started) / 3600000;
       return [
-        backLink("drives", "Drives"),
-        h("a", { class: "nav-action", href: `#/drives/${id}/name` }, drive.name ? "Rename" : "Name"),
+        backLink("drives/all", "All drives"),
+        drive.route ? null : h("a", { class: "nav-action", href: `#/drives/${id}/edit` }, "Edit"),
         title(driveTitle(drive)),
         drive.name ? h("p", { class: "subtitle" }, driveDate(drive)) : null,
         notice ? noticeCard({ role: "status" }, notice) : null,
@@ -2171,28 +2151,404 @@
     }
     if (!drives.length) {
       return [
+        title("Results"),
         resultsSwitch("drives"),
-        title("Your drives"),
         group({}, h("p", { class: "row empty" }, "No drives recorded yet."), plusRow("#/track", "Track a drive"))
       ];
     }
     return [
+      title("Results"),
       resultsSwitch("drives"),
-      title(drives[0].route ? "Example drives" : "Your drives"),
-      drives[0].route
-        ? noticeCard({}, "These are made up, to show how your drives will look. They disappear once you ",
-          h("a", { href: "#/track" }, "record one"), ".")
-        : null,
-      totalsBlock(drives),
+      drives[0].route ? examplesNotice() : null,
       routeMap(drives, drives[0].route ? "Map of the example drives" : "Map of all your drives"),
-      group({},
-        h("ul", {}, drives.map((drive) => {
-          const row = h("a", { class: "row", href: `#/drives/${drive.id}` },
-            stack(driveTitle(drive),
-              drive.name ? driveDate(drive) : null,
-              [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", ")));
-          return drive.route ? h("li", {}, row) : swipeToDelete(drive, driveTitle(drive), row);
-        })))
+      totalsBlock(drives),
+      group({}, linkRow("#/drives/all", drives[0].route ? "All example drives" : "All drives", String(drives.length)))
+    ];
+  }
+
+  const examplesNotice = () => noticeCard({}, "These are made up, to show how your drives will look. They disappear once you ",
+    h("a", { href: "#/track" }, "record one"), ".");
+
+  // One drive in a list: its name or date, and its distance, time and cost.
+  const driveStack = (drive) => stack(driveTitle(drive),
+    drive.name ? driveDate(drive) : null,
+    [distanceText(Drives.distance(drive)), driveTime(drive), costText(drive)].filter(Boolean).join(", "));
+
+  // Every drive, newest first. Select picks several, to delete them or to change their
+  // car, charger or gas price together. The made-up examples can only be looked at.
+  let selecting = false;
+  const selected = new Set(); // kept while choosing what to change
+
+  // Drawn again where it was, not back at the top.
+  function renderInPlace() {
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  }
+
+  function allDrivesScreen() {
+    const real = Drives.list();
+    const drives = real.length ? real : examples();
+    if (!real.length) {
+      selecting = false;
+    }
+    for (const id of [...selected]) {
+      if (!real.some((drive) => drive.id === id)) selected.delete(id); // deleted elsewhere
+    }
+    document.body.classList.toggle("selecting", selecting);
+    const footer = h("p", { class: "list-footer" });
+    const all = h("button", { type: "button" });
+    const change = h("button", { type: "button", onclick: () => go("drives/all/change") }, "Car and prices");
+    const remove = h("button", { type: "button", class: "danger", onclick: removeSelected }, "Delete");
+    const update = () => {
+      const count = selected.size;
+      footer.textContent = count ? `${plural(count, "drive")} selected.` : "Tap drives to select them.";
+      all.textContent = count === real.length ? "Deselect All" : "Select All";
+      change.disabled = remove.disabled = !count;
+    };
+    all.addEventListener("click", () => {
+      const every = selected.size === real.length;
+      selected.clear();
+      if (!every) real.forEach((drive) => selected.add(drive.id));
+      list.querySelectorAll("[aria-pressed]").forEach((row) => row.setAttribute("aria-pressed", String(!every)));
+      update();
+    });
+    const list = h("ul", {}, drives.map((drive) => {
+      if (selecting) {
+        return h("li", {}, h("button", {
+          type: "button", class: "row select-row", "aria-pressed": String(selected.has(drive.id)),
+          onclick: (event) => {
+            const on = !selected.has(drive.id);
+            if (on) selected.add(drive.id); else selected.delete(drive.id);
+            event.currentTarget.setAttribute("aria-pressed", String(on));
+            update();
+          }
+        }, h("span", { class: "select-mark", "aria-hidden": "true" }), driveStack(drive)));
+      }
+      const row = h("a", { class: "row", href: `#/drives/${drive.id}` }, driveStack(drive));
+      return drive.route ? h("li", {}, row) : swipeToDelete(drive, driveTitle(drive), row);
+    }));
+    update();
+    return [
+      backLink("drives", "Results"),
+      real.length ? navAction(selecting ? "Done" : "Select", () => {
+        selecting = !selecting;
+        selected.clear();
+        renderInPlace();
+      }) : null,
+      title(real.length ? "All drives" : "Example drives"),
+      notice ? noticeCard({ role: "status" }, notice) : null,
+      real.length ? null : examplesNotice(),
+      h("section", { class: "list" }, h("div", { class: "list-body" }, list), selecting ? footer : null),
+      selecting ? h("div", { class: "select-bar glass", role: "toolbar", "aria-label": "Selected drives" }, all, change, remove) : null
+    ];
+  }
+
+  async function removeSelected() {
+    const ids = [...selected];
+    if (!ids.length || !confirm(`Delete ${plural(ids.length, "drive")}?\nThis can’t be undone.`)) {
+      return;
+    }
+    try {
+      await Drives.removeMany(ids);
+      updateAverages();
+      selected.clear();
+      selecting = false;
+      notice = `${plural(ids.length, "drive")} deleted.`;
+      render();
+    } catch (_error) {
+      alert("Your browser couldn’t delete them. Please try again.");
+    }
+  }
+
+  // A new car, charger or gas price for the selected drives. Anything left as it is stays
+  // as each drive has it, and each keeps its battery and fuel readings.
+  function batchChangeScreen() {
+    const ids = [...selected].filter((id) => Drives.find(id));
+    if (!ids.length) {
+      history.replaceState(null, "", "#/drives/all");
+      return allDrivesScreen();
+    }
+    const cars = list(GARAGE_KEY);
+    const chargers = list(CHARGERS_KEY);
+    const select = (key, label, items) => h("div", { class: "row field menu" },
+      h("label", { for: key }, label),
+      h("div", { class: "entry" },
+        h("select", { id: key, name: key },
+          h("option", { value: "" }, "Keep as it is"),
+          items.map((item) => h("option", { value: item.id }, item.name)))));
+    const form = h("form", { novalidate: true, onsubmit: async (event) => {
+      event.preventDefault();
+      const typed = form.elements.gas_price.value.trim();
+      const gas = typed ? readField(form, "gas_price", "number") : null;
+      if (typed && gas === null) {
+        form.elements.gas_price.focus();
+        return;
+      }
+      const car = cars.find((item) => item.id === form.elements.batch_car.value) || null;
+      const charger = chargers.find((item) => item.id === form.elements.batch_charger.value) || null;
+      if (!car && !charger && gas === null) {
+        go("drives/all");
+        return;
+      }
+      const trips = new Map();
+      let skipped = 0;
+      for (const drive of Drives.list().filter((item) => ids.includes(item.id))) {
+        const { trip } = drive;
+        if (!Drives.isTrip(trip)) {
+          skipped += 1;
+          continue;
+        }
+        if (!car && !charger) {
+          trips.set(drive.id, { ...trip, gas_price: gas });
+          continue;
+        }
+        const useCar = car || carOf(trip, cars);
+        const useCharger = charger || chargers.find((item) => item.name === trip.charger);
+        if (!useCar || !useCharger) {
+          skipped += 1;
+          continue;
+        }
+        // The readings and battery stay, from the trip under the new details.
+        trips.set(drive.id, { ...trip, ...tripDetails(useCar, useCharger, gas ?? trip.gas_price) });
+      }
+      try {
+        await Drives.updateMany([...trips.keys()], (drive) => ({ ...drive, trip: trips.get(drive.id) }));
+        updateAverages();
+        selected.clear();
+        selecting = false;
+        notice = `${plural(trips.size, "drive")} changed.` + (skipped
+          ? ` ${plural(skipped, "drive")} left as ${skipped === 1 ? "it was" : "they were"}: no cost estimate, or its car or charger is no longer saved.`
+          : "");
+        go("drives/all");
+      } catch (_error) {
+        alert("Your browser couldn’t save it. Please try again.");
+      }
+    } },
+    group({
+      header: `For ${plural(ids.length, "drive")}`,
+      footer: "Each drive keeps its battery and fuel readings. A new car or charger works out the price of electricity again. Drives without a cost estimate are left as they are."
+    },
+    select("batch_car", "Car", cars),
+    select("batch_charger", "Where you last charged", chargers),
+    numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", placeholder: "Keep" })),
+    h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")));
+    return [backLink("drives/all", "All drives"), title("Car and prices"), form];
+  }
+
+  // Everything about a recorded drive that can be changed: its name and times, and all its
+  // cost is worked out with, down to the car's details as saved with the drive and the
+  // gauge readings. The GPS route, and the distance measured from it, stay as recorded.
+  function driveEditScreen(id) {
+    const drive = Drives.find(id);
+    if (!drive || drive.quote) {
+      return null;
+    }
+    const page = `drives/${id}`;
+    const trip = Drives.isTrip(drive.trip) ? drive.trip : null;
+    // When the first and last GPS positions were taken: the start can't be after the
+    // first, nor the end before the last.
+    const firstFix = drive.started + drive.points[0][2] * 1000;
+    const lastFix = drive.started + drive.points.at(-1)[2] * 1000;
+    const local = (ms) => {
+      const date = new Date(ms);
+      const two = (n) => String(n).padStart(2, "0");
+      return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+    };
+    const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const timeField = (key, label, value, limits) => h("div", { class: "row field", onclick: focusInput },
+      h("label", { for: key }, label),
+      h("div", { class: "entry" }, h("input", { type: "datetime-local", id: key, name: key, value, step: "60", ...limits, "aria-describedby": `${key}-error` })),
+      h("p", { class: "error", id: `${key}-error` }));
+    const startText = local(drive.started);
+    const endText = local(drive.ended);
+    const cars = list(GARAGE_KEY);
+    const chargers = list(CHARGERS_KEY);
+    const number = (value) => plain(Math.round(value * 1000) / 1000);
+    let form = null; // made last, as it holds everything below
+    const positive = (key, fallback) => {
+      const value = Number(form?.elements[key]?.value.trim().replace(",", "."));
+      return isPositive(value) ? value : fallback;
+    };
+    const kwh = () => positive("battery_kwh", trip?.battery_kwh ?? 1);
+    const tank = () => positive("fuel_tank_l", trip?.fuel_tank_l ?? 70);
+
+    let starts = null;
+    let ends = null;
+    let withEnd = null;
+    let costPart = group({ footer: "This drive was recorded without a cost estimate." },
+      h("a", { class: "row tinted plain", href: `#/${page}/cost` }, "Estimate what this drive cost"));
+    if (trip) {
+      const known = carOf(trip, cars);
+      const knownCharger = chargers.find((item) => item.name === trip.charger);
+      const menu = (key, label, items, chosen, saved) => h("div", { class: "row field menu" },
+        h("label", { for: key }, label),
+        h("div", { class: "entry" },
+          h("select", { id: key, name: key },
+            chosen ? null : h("option", { value: "", selected: true }, saved),
+            items.map((item) => h("option", { value: item.id, selected: item === chosen }, item.name)))));
+      starts = levelsField({
+        when: "at the start",
+        battery: { key: "battery", value: trip.battery, capacity: kwh },
+        fuel: { key: "fuel_start", value: trip.fuel_start ?? usualFuel(), capacity: tank }
+      });
+      withEnd = h("input", { type: "checkbox", role: "switch", id: "with_end", checked: Number.isFinite(trip.battery_end) });
+      ends = levelsField({
+        when: "at the end",
+        battery: { key: "battery_end", value: trip.battery_end ?? trip.battery, capacity: kwh, note: (end) => batteryUsedText(starts.battery.level(), end, kwh()) },
+        fuel: { key: "fuel_end", value: trip.fuel_end ?? trip.fuel_start ?? usualFuel(), capacity: tank, note: (end) => fuelUsedText(starts.fuel.level(), end, tank()) }
+      });
+      const endNote = h("p", { class: "list-footer" });
+      const showEnd = () => {
+        ends.node.hidden = !withEnd.checked;
+        endNote.textContent = withEnd.checked
+          ? "The battery and fuel used give the real cost and economy."
+          : "Turn it on to enter the battery and fuel levels at the end. Without them, the cost is only an estimate.";
+      };
+      withEnd.addEventListener("change", showEnd);
+      showEnd();
+      costPart = [
+        group({
+          header: "Cost worked out with",
+          footer: "Choosing another car or charger fills in its details and the price of electricity."
+        },
+        menu("edit_car", "Car", cars, known, trip.car),
+        menu("edit_charger", "Where you last charged", chargers, knownCharger, trip.charger),
+        numberField({ key: "kwh_price", label: "Electricity", prefix: "$", unit: "per kWh", value: number(trip.kwh_price) }),
+        numberField({ key: "gas_price", label: "Gas, tax included", prefix: "$", unit: "per L", value: number(trip.gas_price) })),
+        group({ header: "The car, as saved with this drive", footer: "Changing these changes only this drive, not the car in My Garage." },
+          numberField({ key: "battery_kwh", label: "Battery", unit: "kWh", value: number(trip.battery_kwh) }),
+          numberField({ key: "ev_range_km", label: "Electric range", unit: "km", value: number(trip.ev_range_km) }),
+          numberField({ key: "fuel_economy_l100", label: "Gas use", unit: "L/100 km", value: number(trip.fuel_economy_l100) }),
+          numberField({ key: "fuel_tank_l", label: "Tank", unit: "L", value: number(trip.fuel_tank_l ?? known?.fuel_tank_l ?? 70) })),
+        starts.node,
+        h("section", { class: "list" },
+          h("div", { class: "list-body" }, h("label", { class: "row switch", for: "with_end" }, h("span", {}, "Readings at the end"), withEnd)),
+          endNote),
+        ends.node
+      ];
+    }
+
+    const setValue = (key, value) => {
+      const input = form.elements[key];
+      input.value = number(value);
+      input.dispatchEvent(new Event("input", { bubbles: true })); // resizes it
+    };
+    const chosenCar = () => cars.find((item) => item.id === form.elements.edit_car?.value) || null;
+    const chosenCharger = () => chargers.find((item) => item.id === form.elements.edit_charger?.value) || null;
+    const priceAgain = () => {
+      const car = chosenCar() || carOf(trip, cars);
+      const charger = chosenCharger();
+      if (car && charger) {
+        setValue("kwh_price", tripDetails(car, charger, trip.gas_price).kwh_price);
+      }
+    };
+
+    form = h("form", { novalidate: true,
+      oninput: () => {
+        starts?.refresh();
+        ends?.refresh();
+      },
+      onchange: (event) => {
+        if (event.target.id === "edit_car" && chosenCar()) {
+          const car = chosenCar();
+          setValue("battery_kwh", car.battery_kwh);
+          setValue("ev_range_km", car.ev_range_km);
+          setValue("fuel_economy_l100", car.fuel_economy_l100);
+          setValue("fuel_tank_l", car.fuel_tank_l);
+          priceAgain();
+        } else if (event.target.id === "edit_charger") {
+          priceAgain();
+        }
+      },
+      onsubmit: async (event) => {
+        event.preventDefault();
+        const fail = (key, text) => {
+          form.querySelector(`#${key}-error`).textContent = text;
+          form.elements[key].setAttribute("aria-invalid", "true");
+          form.elements[key].focus();
+        };
+        ["started", "ended"].forEach((key) => {
+          form.querySelector(`#${key}-error`).textContent = "";
+          form.elements[key].setAttribute("aria-invalid", "false");
+        });
+        // Unchanged times stay exact; changed ones are to the minute.
+        const startTyped = form.elements.started.value;
+        const endTyped = form.elements.ended.value;
+        const started = startTyped === startText ? drive.started : new Date(startTyped).getTime();
+        const ended = endTyped === endText ? drive.ended : new Date(endTyped).getTime();
+        if (!Number.isFinite(started) || started > firstFix) {
+          fail("started", `It can’t start after the first GPS position, at ${clock(firstFix)}.`);
+          return;
+        }
+        if (!Number.isFinite(ended) || ended < lastFix) {
+          fail("ended", `It can’t end before the last GPS position, at ${clock(lastFix)}.`);
+          return;
+        }
+        let changedTrip = null;
+        if (trip) {
+          const values = readForm(form, [["kwh_price", "price"], ["gas_price", "number"], ["battery_kwh", "number"],
+            ["ev_range_km", "number"], ["fuel_economy_l100", "number"], ["fuel_tank_l", "number"]]);
+          if (!values) {
+            return;
+          }
+          const finished = withEnd.checked;
+          if (finished && ends.fuel.level() > starts.fuel.level()) {
+            ends.fuel.fail(FUEL_WENT_UP);
+            return;
+          }
+          const car = chosenCar();
+          const charger = chosenCharger();
+          const { battery_end: _end, fuel_start: _fuelStart, fuel_end: _fuelEnd, ...base } = trip;
+          changedTrip = {
+            ...base,
+            ...(car ? { car: car.name, car_id: car.id } : {}),
+            ...(charger ? { charger: charger.name } : {}),
+            ...values,
+            battery: starts.battery.level(),
+            // Drives from before the fuel was asked keep none, unless the end is entered.
+            ...(finished || Number.isFinite(trip.fuel_start) ? { fuel_start: starts.fuel.level() } : {}),
+            ...(finished ? { battery_end: ends.battery.level(), fuel_end: ends.fuel.level() } : {})
+          };
+          if (!Drives.isTrip(changedTrip)) {
+            alert("Something in it doesn’t add up. Please check the numbers.");
+            return;
+          }
+        }
+        // A new start moves each GPS position's seconds the other way, so they stay at
+        // the times they were taken.
+        const shift = Math.round((drive.started - started) / 1000);
+        const name = form.elements.name.value.trim().slice(0, DRIVE_NAME_LENGTH);
+        try {
+          await Drives.update(id, ({ name: _old, ...rest }) => ({
+            ...rest,
+            ...(name ? { name } : {}),
+            started: drive.started - shift * 1000,
+            ended: Math.max(ended, drive.started - shift * 1000),
+            points: shift ? rest.points.map(([lat, lng, t, ...flag]) => [lat, lng, t + shift, ...flag]) : rest.points,
+            ...(changedTrip ? { trip: changedTrip } : {})
+          }));
+          updateAverages();
+          go(page);
+        } catch (_error) {
+          alert("Your browser couldn’t save it. Please try again.");
+        }
+      } },
+    group({
+      header: "Drive",
+      footer: `The route and its distance come from the GPS, so they stay as recorded. The start can’t be after the first GPS position, at ${clock(firstFix)}, nor the end before the last, at ${clock(lastFix)}.`
+    },
+    textField({ key: "name", label: "Name", value: drive.name, longest: String(DRIVE_NAME_LENGTH), placeholder: "Optional" }),
+    timeField("started", "Started", startText, { max: local(firstFix) }),
+    timeField("ended", "Ended", endText, { min: local(Math.ceil(lastFix / 60000) * 60000) }),
+    h("dl", {}, fact("Distance", distanceText(Drives.distance(drive))))),
+    costPart,
+    h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")));
+    return [
+      backLink(page, "Drive"),
+      title("Change this drive"),
+      h("p", { class: "subtitle" }, driveDate(drive)),
+      form
     ];
   }
 
@@ -2204,7 +2560,6 @@
     }
     const tile = (label, value, unit, amount) => h("div", {},
       h("span", {}, label), h("strong", {}, value), h("span", {}, unit), h("span", { class: "amount" }, amount));
-    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const left = drives.length - sum.drives;
     return h("section", { class: "list" },
       h("h2", { class: "list-header" }, "Totals"),
@@ -2439,7 +2794,11 @@
       return action === "start" || action === "fuel" ? startScreen() : trackScreen();
     }
     if (area === "drives") {
-      return id === "cost" ? tripScreen(action) : id === "name" ? nameScreen(action) : id === "battery" || id === "fuel" ? endScreen(action) : drivesScreen(action);
+      if (action === "all") {
+        return id === "change" ? batchChangeScreen() : allDrivesScreen();
+      }
+      return id === "cost" ? tripScreen(action) : id === "edit" || id === "name" ? driveEditScreen(action)
+        : id === "battery" || id === "fuel" ? endScreen(action) : drivesScreen(action);
     }
     if (area === "quotes") {
       return id === "cost" ? tripScreen(action) : quotesScreen(action);
@@ -2491,11 +2850,16 @@
   function render() {
     clearInterval(ticking);
     updateTrack = null;
+    document.body.classList.remove("selecting"); // the list's Select puts it back
     if (!location.hash.replace(/^#\/?/, "")) {
       // Opening the app, with no page asked for: start on Track.
       history.replaceState(null, "", "#/track");
     }
     const path = location.hash.replace(/^#\//, "");
+    if (!path.startsWith("drives/all")) {
+      selecting = false; // Select ends on leaving the list, but not for its change screen
+      selected.clear();
+    }
     const screen = screenFor(path);
     markTab(screen ? path : "car");
     showInstallBar();
