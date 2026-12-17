@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.7.0";
+  const APP_VERSION = "2.8.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -75,8 +75,13 @@
   const isGasOnly = (item) => item?.battery_kwh === 0;
   const ELECTRIC_KEYS = ["battery_kwh", "ev_range_km", "car_max_kw"];
 
+  // Vehicle is "motorcycle", or missing for a car. A motorcycle is gas only.
+  const isMotorcycle = (car) => car?.vehicle === "motorcycle";
+  const kindName = (car) => isMotorcycle(car) ? "Motorcycle" : isGasOnly(car) ? "Gas car" : "Plug-in hybrid";
+
   function isCar(car) {
     return Boolean(car && car.id && car.name) &&
+      (car.vehicle === undefined || (isMotorcycle(car) && isGasOnly(car))) &&
       CAR_FIELDS.every((field) => field.type === "text" || isPositive(car[field.key]) ||
         (isGasOnly(car) && ELECTRIC_KEYS.includes(field.key) && car[field.key] === 0));
   }
@@ -224,6 +229,9 @@
       carIds.add(car.id);
       for (const field of CAR_FIELDS.slice(1)) {
         car[field.key] = item?.[field.key];
+      }
+      if (item?.vehicle === "motorcycle") {
+        car.vehicle = "motorcycle";
       }
       return car;
     }).filter(isCar);
@@ -539,6 +547,35 @@
     return { node, show };
   }
 
+  // A motorcycle's fuel gauge: 8 bars, E at the bottom and F at the top, lit up to the level,
+  // as on most motorcycle displays. A bar goes out once the fuel drops below it, so any fuel
+  // at all keeps the bottom one lit. Drawn in the same box as one side of the car's dial.
+  const BAR_COUNT = 8;
+  const litBars = (level) => level <= 0 ? 0 : Math.min(BAR_COUNT, Math.ceil(level / 100 * BAR_COUNT));
+  function barDrawing() {
+    const [top, bottom, gap] = [120, 590, 10];
+    const height = (bottom - top - gap * (BAR_COUNT - 1)) / BAR_COUNT;
+    // From the dial's dark purple at E to its light purple at F.
+    const shade = (index) => {
+      const t = index / (BAR_COUNT - 1);
+      const mix = (a, b) => Math.round(a + (b - a) * t);
+      return `rgb(${mix(0x34, 0x80)}, ${mix(0x2b, 0x76)}, ${mix(0x81, 0xcd)})`;
+    };
+    const bars = Array.from({ length: BAR_COUNT }, (_, index) => {
+      const width = 120 + index * 14; // wider towards F
+      const y = bottom - (index + 1) * height - index * gap;
+      return svg("rect", { x: (165 - width / 2).toFixed(1), y: y.toFixed(1), width, height: height.toFixed(1), rx: 6 });
+    });
+    const node = svg("svg", { viewBox: "0 0 330 690", class: "gauge bars", "aria-hidden": "true" },
+      bars, svg("text", { x: 165, y: 70 }, "F"), svg("text", { x: 165, y: 640 }, "E"));
+    const show = (level) => bars.forEach((bar, index) => {
+      bar.style.cssText = index < litBars(level)
+        ? `fill: ${shade(index)}; stroke: none;`
+        : "fill: none; stroke: rgba(214, 214, 214, 0.35); stroke-width: 3;";
+    });
+    return { node, show };
+  }
+
   // The whole dial, as in the car: the battery gauge on the left and the fuel gauge on the
   // right, round the same middle, with the rings all the way round.
   function dialDrawing() {
@@ -702,13 +739,23 @@
   }
 
   // The gauge with its controls under it, alone in its group.
-  function levelField({ kind = "fuel", key, label, value, capacity, note }) {
+  // Bars, if given, says whether to draw a motorcycle's fuel gauge instead of the car's. It's
+  // asked again each time the field is refreshed.
+  function levelField({ kind = "fuel", key, label, value, capacity, note, bars = () => false }) {
     const gauge = gaugeDrawing(kind);
-    const controls = levelControls({ kind, key, label, value, capacity, note, show: gauge.show });
+    const barGauge = barDrawing();
+    const show = (level) => {
+      gauge.show(level);
+      barGauge.show(level);
+      // SVG has no hidden property, so the attribute is set.
+      gauge.node.toggleAttribute("hidden", bars());
+      barGauge.node.toggleAttribute("hidden", !bars());
+    };
+    const controls = levelControls({ kind, key, label, value, capacity, note, show });
     const node = h("section", { class: "list fuel" },
       h("label", { class: "list-header", for: key }, label),
       h("div", { class: "list-body fuel-card" },
-        h("div", { class: "fuel-level" }, gauge.node, controls.readout),
+        h("div", { class: "fuel-level" }, h("div", {}, gauge.node, barGauge.node), controls.readout),
         controls.sliderRow),
       controls.error);
     return { ...controls, node };
@@ -844,7 +891,7 @@
         }
         go(backPath);
       }
-    }, `Remove ${key === GARAGE_KEY ? "car" : "charger"}`));
+    }, `Remove ${key === GARAGE_KEY ? (isMotorcycle(item) ? "motorcycle" : "car") : "charger"}`));
   }
 
   // ---------------------------------------------------------------- Screens
@@ -875,33 +922,73 @@
           economyReadout(average.km_per_kwh, average.litres_per_100, "not used yet", isGasOnly(car)),
           h("p", { class: "list-footer" }, `From ${average.drives} drive${average.drives === 1 ? "" : "s"} with ${levels} readings, ${distanceText(average.km * 1000)} in all.`)
         ]
-        : noticeCard({}, "Nothing yet. ", h("a", { href: "#/track" }, "Track a drive"), ` and enter the ${levels} levels to see what your car really uses.`));
+        : noticeCard({}, "Nothing yet. ", h("a", { href: "#/track" }, "Track a drive"), ` and enter the ${levels} levels to see what it really uses.`));
   }
 
+  // The Garage: every vehicle and charger, and a way to add more.
+  let chargerBack = "car"; // where a charger's form goes back to: the Garage, or the question
   function carScreen() {
     const cars = list(GARAGE_KEY);
+    const chargers = list(CHARGERS_KEY);
+    chargerBack = "car";
     return [
-      progress(1),
-      title("Which car are you driving?"),
+      title("Garage"),
       notice ? noticeCard({ role: "status" }, notice) : null,
       damaged
         ? noticeCard({ class: "warning", role: "status" },
-          h("p", {}, "Some of your saved cars or chargers were damaged and couldn’t be read. ",
+          h("p", {}, "Some of your saved vehicles or chargers were damaged and couldn’t be read. ",
             h("a", { href: "#/backup" }, "Import a backup")))
         : null,
-      group({ header: "My Garage" },
+      group({ header: "Vehicles" },
         cars.length
-          ? h("ul", { class: "choices" }, cars.map((car) => choice({
-            name: car.name,
-            detail: isGasOnly(car) ? `Gas only, ${plain(car.fuel_economy_l100)} L/100 km` : `${plain(car.ev_range_km)} km electric range`,
-            more: averageText(car.average),
-            selected: car.id === answers.carId,
-            editPath: `car/edit/${car.id}`,
-            onpick: () => { answers.carId = car.id; nextStep(); }
-          })))
-          : h("p", { class: "row empty" }, "Your garage is empty. Add your car to start."),
-        plusRow("#/car/add", "Add a car"))
+          ? h("ul", {}, cars.map((car) => h("li", {},
+            h("a", { class: "row", href: `#/car/${car.id}` },
+              stack(car.name,
+                isGasOnly(car) ? `${kindName(car)}, ${plain(car.fuel_economy_l100)} L/100 km` : `${kindName(car)}, ${plain(car.ev_range_km)} km electric range`,
+                averageText(car.average))))))
+          : h("p", { class: "row empty" }, "Your garage is empty. Add your car or motorcycle to start."),
+        plusRow("#/car/add", "Add a vehicle")),
+      group({ header: "Chargers" },
+        chargers.length
+          ? h("ul", {}, chargers.map((charger) => h("li", {},
+            h("a", { class: "row", href: `#/charger/edit/${charger.id}` }, stack(charger.name, rateText(charger))))))
+          : h("p", { class: "row empty" }, "No chargers saved yet. Plug-in hybrids need one for their costs."),
+        plusRow("#/charger/add", "Add a charger"))
     ].filter(Boolean);
+  }
+
+  // One vehicle: what it costs to drive, what it really uses, and its details.
+  function vehicleScreen(id) {
+    const car = find(GARAGE_KEY, id);
+    if (!car) {
+      return null;
+    }
+    const gas = isGasOnly(car);
+    // Working out its costs keeps the charger picked before.
+    const workOut = () => {
+      Object.assign(answers, { carId: car.id, gasPrice: null });
+      go(gas ? "gas" : "charger");
+    };
+    const heading = title(car.name);
+    return [
+      backLink("car", "Garage"),
+      h("a", { class: "nav-action", href: `#/car/edit/${car.id}` }, "Edit"),
+      heading,
+      h("p", { class: "subtitle" }, kindName(car)),
+      group({
+        footer: gas
+          ? "Per 100 km, for a full tank, and how far a tank goes, at today’s gas price."
+          : "Which is cheaper for a full battery’s worth of driving: charging, or gas at today’s price."
+      }, h("button", { type: "button", class: "row tinted plain", onclick: workOut }, gas ? "What driving costs" : "Charge or gas?")),
+      averageBlock(car),
+      group({ header: "Details" },
+        h("dl", {},
+          fact("Gas use", `${plain(car.fuel_economy_l100)} L/100 km`),
+          fact("Tank size", `${plain(car.fuel_tank_l)} L`),
+          gas ? null : fact("Battery size", `${plain(car.battery_kwh)} kWh`),
+          gas ? null : fact("Electric range", `${plain(car.ev_range_km)} km`),
+          gas ? null : fact("Fastest AC charging", `${plain(car.car_max_kw)} kW`)))
+    ];
   }
 
   const count = (items, word) => `${items.length} ${word}${items.length === 1 ? "" : "s"}`;
@@ -1183,14 +1270,14 @@
     if (id && !car) {
       return null;
     }
-    // A gas-only car has no electric details to ask for.
-    const kind = car && isGasOnly(car) ? "gas" : "plugin";
+    // A gas car or motorcycle has no electric details to ask for.
+    const kind = isMotorcycle(car) ? "motorcycle" : car && isGasOnly(car) ? "gas" : "plugin";
     const kindRadio = (value, label) => h("label", {},
       h("input", { type: "radio", name: "car_kind", value, checked: value === kind, onchange: showKind }),
       h("span", {}, label));
     const kindGroup = group({ footer: " " },
-      h("fieldset", { class: "row segmented" }, h("legend", {}, "Kind of car"),
-        h("div", { class: "segments" }, kindRadio("plugin", "Plug-in hybrid"), kindRadio("gas", "Gas only"))));
+      h("fieldset", { class: "row segmented" }, h("legend", {}, "Kind of vehicle"),
+        h("div", { class: "segments" }, kindRadio("plugin", "Plug-in hybrid"), kindRadio("gas", "Gas car"), kindRadio("motorcycle", "Motorcycle"))));
     const groups = CAR_FIELDS.reduce((all, field) => {
       if (field.group || !all.length) {
         all.push({ header: field.group, rows: [] });
@@ -1202,13 +1289,14 @@
       return all;
     }, []).map(({ header, rows }) => group({ header }, rows));
     const electricGroup = groups.find((node) => node.querySelector("#battery_kwh"));
-    const gasChosen = () => form.elements.car_kind.value === "gas";
+    const gasChosen = () => form.elements.car_kind.value !== "plugin";
     function showKind() {
-      const gas = gasChosen();
-      electricGroup.hidden = gas;
-      kindGroup.querySelector(".list-footer").textContent = gas
-        ? "A car without a plug. Drives ask only for the fuel, and need no charger."
-        : "A car with a plug and a battery, as well as a gas tank.";
+      electricGroup.hidden = gasChosen();
+      kindGroup.querySelector(".list-footer").textContent = {
+        plugin: "A car with a plug and a battery, as well as a gas tank.",
+        gas: "A car without a plug. Drives ask only for the fuel, and need no charger.",
+        motorcycle: "Gas only. Drives ask only for the fuel, on bars like a motorcycle’s fuel gauge."
+      }[form.elements.car_kind.value];
     }
 
     const form = h("form", { novalidate: true, onsubmit: (event) => {
@@ -1223,15 +1311,11 @@
       if (gas) {
         ELECTRIC_KEYS.forEach((key) => { values[key] = 0; });
       }
-      const saved = { ...(car ? find(GARAGE_KEY, car.id) : { id: newId() }), ...values }; // keeps its average
+      const { vehicle: _old, ...kept } = car ? find(GARAGE_KEY, car.id) : { id: newId() }; // keeps its average
+      const saved = { ...kept, ...values, ...(form.elements.car_kind.value === "motorcycle" ? { vehicle: "motorcycle" } : {}) };
       saveItem(GARAGE_KEY, saved);
       updateAverages();
-      if (car) {
-        go("car");
-      } else {
-        answers.carId = saved.id;
-        nextStep();
-      }
+      go(`car/${saved.id}`);
     } },
     // A new group starts at each field with a group name, as in Settings.
     groups[0], kindGroup, groups.slice(1),
@@ -1239,7 +1323,7 @@
       h("button", { type: "submit" }, car ? "Save changes" : "Save to My Garage")),
     car ? removeButton(GARAGE_KEY, car, "car") : null);
     showKind();
-    return [backLink("car", "Cars"), title(car ? `Edit ${car.name}` : "Add a car"), car ? averageBlock(car) : null, form].filter(Boolean);
+    return [car ? backLink(`car/${car.id}`, car.name) : backLink("car", "Garage"), title(car ? `Edit ${car.name}` : "Add a vehicle"), form];
   }
 
   function chargerScreen() {
@@ -1247,9 +1331,11 @@
       return null;
     }
     const chargers = list(CHARGERS_KEY);
+    chargerBack = "charger";
+    const car = find(GARAGE_KEY, answers.carId);
     return [
-      backLink("car", "Cars"),
-      progress(2),
+      backLink(`car/${answers.carId}`, car?.name ?? "Garage"),
+      progress(1, 2),
       title("Where are you charging?"),
       group({ header: "My Chargers" },
         chargers.length
@@ -1284,11 +1370,11 @@
       }
       const saved = { id: charger ? charger.id : newId(), ...values, billing_mode: form.elements.billing_mode.value };
       saveItem(CHARGERS_KEY, saved);
-      if (charger) {
-        go("charger");
-      } else {
-        answers.chargerId = saved.id;
+      if (!charger && chargerBack === "charger") {
+        answers.chargerId = saved.id; // added while working out a vehicle's costs
         nextStep();
+      } else {
+        go(chargerBack);
       }
     } },
     group({},
@@ -1307,7 +1393,7 @@
       rateField.querySelector(".unit:last-child").textContent = chosen === "hourly" ? "per hour" : "per kWh";
     }
     setUnit();
-    return [backLink("charger", "Chargers"), title(charger ? `Edit ${charger.name}` : "Add a charger"), form];
+    return [backLink(chargerBack, chargerBack === "car" ? "Garage" : "Chargers"), title(charger ? `Edit ${charger.name}` : "Add a charger"), form];
   }
 
   function gasScreen() {
@@ -1328,8 +1414,8 @@
     } },
     group({}, numberField({ key: "gas_price", label: "Price per litre, tax included", prefix: "$", unit: "per L", value: plain(value), big: true })),
     h("div", { class: "actions" }, h("button", { type: "submit" }, gasCar ? "See the cost" : "Compare")));
-    return [gasCar ? backLink("car", "Cars") : backLink("charger", "Chargers"), progress(gasCar ? 2 : 3, gasCar ? 2 : 3),
-      title("What does gas cost today?"), form];
+    return [gasCar ? backLink(`car/${answers.carId}`, find(GARAGE_KEY, answers.carId).name) : backLink("charger", "Chargers"),
+      gasCar ? null : progress(2, 2), title("What does gas cost today?"), form].filter(Boolean);
   }
 
   const recapRow = (label, value, path) => h("li", { class: "recap" },
@@ -1378,7 +1464,7 @@
         bar("Gas", r.gasCost, "gas")),
       group({ header: "Your answers" },
         h("ul", {},
-          recap("Car", car.name, "car"),
+          recap(isMotorcycle(car) ? "Motorcycle" : "Car", car.name, `car/${car.id}`),
           recap("Charger", charger.name, "charger"),
           recap("Gas price", `${price(answers.gasPrice)} per L`, "gas"))),
       group({},
@@ -1391,7 +1477,7 @@
             fact("Gas, per 100 km", money(r.gasPer100)),
             fact(`Filling the ${plain(car.fuel_tank_l)} L tank`, money(r.tankCost)),
             fact("Distance on a full tank", `${Math.round(r.tankRange)} km`)))),
-      h("div", { class: "actions" }, h("button", { type: "button", class: "quiet", onclick: startOver }, "Start Over"))
+      h("div", { class: "actions" }, h("button", { type: "button", class: "quiet", onclick: startOver }, "Back to Garage"))
     ];
   }
 
@@ -1413,8 +1499,8 @@
       group({
         header: "What driving costs",
         footer: average !== null
-          ? `At ${average.toFixed(1)} L/100 km, what your car has used on drives with fuel readings. It’s rated for ${plain(car.fuel_economy_l100)} L/100 km.`
-          : `At ${plain(economy)} L/100 km, your car’s rating. Track drives with fuel readings to use what it really uses.`
+          ? `At ${average.toFixed(1)} L/100 km, what it has used on drives with fuel readings. It’s rated for ${plain(car.fuel_economy_l100)} L/100 km.`
+          : `At ${plain(economy)} L/100 km, its rating. Track drives with fuel readings to use what it really uses.`
       },
       h("dl", {},
         fact("Per km", money(per100 / 100)),
@@ -1422,9 +1508,9 @@
         fact("Distance on a full tank", `${Math.round(car.fuel_tank_l / economy * 100)} km`))),
       group({ header: "Your answers" },
         h("ul", {},
-          recapRow("Car", car.name, "car"),
+          recapRow(isMotorcycle(car) ? "Motorcycle" : "Car", car.name, `car/${car.id}`),
           recapRow("Gas price", `${price(answers.gasPrice)} per L`, "gas"))),
-      h("div", { class: "actions" }, h("button", { type: "button", class: "quiet", onclick: startOver }, "Start Over"))
+      h("div", { class: "actions" }, h("button", { type: "button", class: "quiet", onclick: startOver }, "Back to Garage"))
     ];
   }
 
@@ -1633,11 +1719,11 @@
       button.disabled = false;
     } });
     // Opened the first time, so nobody gets a charger they didn't choose.
-    const moreTitle = h("strong", {}, "Car, charger and gas price");
+    const moreTitle = h("strong", {}, "Vehicle, charger and gas price");
     const chargerRow = select("trip_charger", "Where you last charged", chargers, charger);
     const more = h("details", { class: "list-body", open: !trip && !used.chargerId },
       h("summary", { class: "row" }, h("span", { class: "stack" }, moreTitle, summary)),
-      select("trip_car", "Car", cars, car),
+      select("trip_car", "Vehicle", cars, car),
       chargerRow,
       numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", value: plain(gasPrice) }));
     const chosen = () => cars.find((item) => item.id === form.elements.trip_car?.value) ?? car;
@@ -1660,14 +1746,15 @@
     const fuelStart = starts?.fuel ?? null;
     // A gas-only car: only the fuel, on its own gauge.
     const onlyFuelStart = readings || asksFuel
-      ? levelField({ kind: "fuel", key: "fuel_start_only", label: "Fuel at the start", value: startLevel, capacity: tank })
+      ? levelField({ kind: "fuel", key: "fuel_start_only", label: "Fuel at the start", value: startLevel, capacity: tank, bars: () => isMotorcycle(chosen()) })
       : null;
+    const startHint = fuelHint(false);
     if (onlyFuelStart && asksFuel) {
-      onlyFuelStart.node.append(fuelHint());
+      onlyFuelStart.node.append(startHint);
     }
     const onlyFuelEnd = readings
       ? levelField({
-        kind: "fuel", key: "fuel_end_only", label: "Fuel at the end", value: trip?.fuel_end ?? startLevel, capacity: tank,
+        kind: "fuel", key: "fuel_end_only", label: "Fuel at the end", value: trip?.fuel_end ?? startLevel, capacity: tank, bars: () => isMotorcycle(chosen()),
         note: (end) => fuelUsedText(onlyFuelStart.level(), end, tank())
       })
       : null;
@@ -1716,7 +1803,8 @@
       const gas = isGasOnly(chosen());
       summary.textContent = (gas ? `${name("trip_car")}, gas only.` : `${name("trip_car")}, last charged at ${name("trip_charger")}.`) +
         (isPositive(typed) ? ` Gas at ${price(typed)} per L.` : "");
-      moreTitle.textContent = gas ? "Car and gas price" : "Car, charger and gas price";
+      moreTitle.textContent = gas ? "Vehicle and gas price" : "Vehicle, charger and gas price";
+      startHint.textContent = fuelHint(isMotorcycle(chosen())).textContent;
       chargerRow.hidden = gas;
       (starts ?? level).node.hidden = gas;
       if (onlyFuelStart) {
@@ -1758,8 +1846,8 @@
 
   // A gas-only car needs no charger.
   const canEstimate = () => list(GARAGE_KEY).some(isGasOnly) || (list(GARAGE_KEY).length > 0 && list(CHARGERS_KEY).length > 0);
-  const needsSetup = () => noticeCard({}, "To estimate what a drive costs, first save a car under ",
-    h("a", { href: "#/car" }, "Costs"), ", and a charger if it’s a plug-in hybrid.");
+  const needsSetup = () => noticeCard({}, "To estimate what a drive costs, first add a vehicle in ",
+    h("a", { href: "#/car" }, "Garage"), ", and a charger if it’s a plug-in hybrid.");
 
   function startScreen() {
     if (Drives.status().state !== "idle") {
@@ -1792,7 +1880,9 @@
   // What the gauge most likely says now: the same as after the last drive.
   const usualFuel = () => lastFuel ?? Drives.list().find((drive) => Number.isFinite(drive.trip?.fuel_end))?.trip.fuel_end ?? 50;
   const LEVELS_HINT = "Match the needles to your car’s dial, parked on level ground: the battery on the left, the fuel on the right. It’s drawn like the one in a Mazda CX-90 plug-in hybrid. Tap the battery’s percentage to type it exactly.";
-  const fuelHint = () => h("p", { class: "list-footer" }, "Match the needle to your car’s fuel gauge, parked on level ground.");
+  const fuelHint = (motorcycle) => h("p", { class: "list-footer" }, motorcycle
+    ? "Match the bars to your motorcycle’s fuel gauge, upright on level ground."
+    : "Match the needle to your car’s fuel gauge, parked on level ground.");
   const endReadingsText = (on, gas) => on
     ? (gas ? "The fuel used gives the real cost and economy." : "The battery and fuel used give the real cost and economy.")
     : `Turn it on to enter the ${gas ? "fuel level" : "battery and fuel levels"} at the end. Without ${gas ? "it" : "them"}, the cost is only an estimate.`;
@@ -1822,9 +1912,10 @@
     if (isGasOnly(trip)) {
       const fuelLevel = levelField({
         kind: "fuel", key: "fuel_end", label: "Fuel at the end", value: trip.fuel_end ?? trip.fuel_start, capacity: () => tank,
+        bars: () => isMotorcycle(carOf(trip)),
         note: (end) => fuelUsedText(trip.fuel_start, end, tank)
       });
-      fuelLevel.node.append(h("p", { class: "list-footer" }, `At the start, the fuel was ${percentText(trip.fuel_start)}.`), fuelHint());
+      fuelLevel.node.append(h("p", { class: "list-footer" }, `At the start, the fuel was ${percentText(trip.fuel_start)}.`), fuelHint(isMotorcycle(carOf(trip))));
       const fuelForm = h("form", { novalidate: true, onsubmit: (event) => {
         event.preventDefault();
         if (fuelLevel.level() > trip.fuel_start) {
@@ -2350,7 +2441,7 @@
     document.body.classList.toggle("selecting", selecting);
     const footer = h("p", { class: "list-footer" });
     const all = h("button", { type: "button" });
-    const change = h("button", { type: "button", onclick: () => go("drives/all/change") }, "Car and prices");
+    const change = h("button", { type: "button", onclick: () => go("drives/all/change") }, "Vehicle and prices");
     const remove = h("button", { type: "button", class: "danger", onclick: removeSelected }, "Delete");
     const update = () => {
       const count = selected.size;
@@ -2475,7 +2566,7 @@
         selected.clear();
         selecting = false;
         notice = `${plural(trips.size, "drive")} changed.` + (skipped
-          ? ` ${plural(skipped, "drive")} left as ${skipped === 1 ? "it was" : "they were"}: no cost estimate, or its car or charger is no longer saved.`
+          ? ` ${plural(skipped, "drive")} left as ${skipped === 1 ? "it was" : "they were"}: no cost estimate, or its vehicle or charger is no longer saved.`
           : "");
         go("drives/all");
       } catch (_error) {
@@ -2484,13 +2575,13 @@
     } },
     group({
       header: `For ${plural(ids.length, "drive")}`,
-      footer: "Each drive keeps its battery and fuel readings. A new car or charger works out the price of electricity again; a gas-only car needs no charger. Drives without a cost estimate are left as they are."
+      footer: "Each drive keeps its battery and fuel readings. A new vehicle or charger works out the price of electricity again; a gas car or motorcycle needs no charger. Drives without a cost estimate are left as they are."
     },
-    select("batch_car", "Car", cars),
+    select("batch_car", "Vehicle", cars),
     select("batch_charger", "Where you last charged", chargers),
     numberField({ key: "gas_price", label: "Gas price, tax included", prefix: "$", unit: "per L", placeholder: "Keep" })),
     h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")));
-    return [backLink("drives/all", "All drives"), title("Car and prices"), form];
+    return [backLink("drives/all", "All drives"), title("Vehicle and prices"), form];
   }
 
   // Everything about a recorded drive that can be changed: its name and times, and all its
@@ -2561,9 +2652,11 @@
         battery: { key: "battery_end", value: trip.battery_end ?? trip.battery, capacity: kwh, note: (end) => batteryUsedText(starts.battery.level(), end, kwh()) },
         fuel: { key: "fuel_end", value: trip.fuel_end ?? trip.fuel_start ?? usualFuel(), capacity: tank, note: (end) => fuelUsedText(starts.fuel.level(), end, tank()) }
       });
-      onlyStart = levelField({ kind: "fuel", key: "fuel_start_only", label: "Fuel at the start", value: trip.fuel_start ?? usualFuel(), capacity: tank });
+      // A motorcycle's fuel is shown as bars: the one picked, or else the drive's own.
+      const bars = () => isMotorcycle(cars.find((item) => item.id === form?.elements.edit_car?.value) || known);
+      onlyStart = levelField({ kind: "fuel", key: "fuel_start_only", label: "Fuel at the start", value: trip.fuel_start ?? usualFuel(), capacity: tank, bars });
       onlyEnd = levelField({
-        kind: "fuel", key: "fuel_end_only", label: "Fuel at the end", value: trip.fuel_end ?? trip.fuel_start ?? usualFuel(), capacity: tank,
+        kind: "fuel", key: "fuel_end_only", label: "Fuel at the end", value: trip.fuel_end ?? trip.fuel_start ?? usualFuel(), capacity: tank, bars,
         note: (end) => fuelUsedText(onlyStart.level(), end, tank())
       });
       const endNote = h("p", { class: "list-footer" });
@@ -2579,22 +2672,24 @@
         onlyStart.node.hidden = !gasOnly;
         ends.node.hidden = !withEnd.checked || gasOnly;
         onlyEnd.node.hidden = !withEnd.checked || !gasOnly;
+        onlyStart.refresh(); // a motorcycle's bars, or a car's needle
+        onlyEnd.refresh();
         endNote.textContent = endReadingsText(withEnd.checked, gasOnly);
         costNote.textContent = gasOnly
-          ? "Choosing another car fills in its details."
-          : "Choosing another car or charger fills in its details and the price of electricity.";
+          ? "Choosing another vehicle fills in its details."
+          : "Choosing another vehicle or charger fills in its details and the price of electricity.";
       };
       withEnd.addEventListener("change", () => showKind());
       costPart = [
         h("section", { class: "list" },
           h("h2", { class: "list-header" }, "Cost worked out with"),
           h("div", { class: "list-body" },
-            menu("edit_car", "Car", cars, known, trip.car),
+            menu("edit_car", "Vehicle", cars, known, trip.car),
             chargerMenu,
             kwhRow,
             numberField({ key: "gas_price", label: "Gas, tax included", prefix: "$", unit: "per L", value: number(trip.gas_price) })),
           costNote),
-        group({ header: "The car, as saved with this drive", footer: "Changing these changes only this drive, not the car in My Garage." },
+        group({ header: "The vehicle, as saved with this drive", footer: "Changing these changes only this drive, not the vehicle in your Garage." },
           batteryRow,
           rangeRow,
           numberField({ key: "fuel_economy_l100", label: "Gas use", unit: "L/100 km", value: number(trip.fuel_economy_l100) }),
@@ -2969,7 +3064,7 @@
   function screenFor(path) {
     const [area, action, id] = path.split("/");
     if (area === "car") {
-      return action === "add" ? carForm(null) : action === "edit" ? carForm(id) : carScreen();
+      return action === "add" ? carForm(null) : action === "edit" ? carForm(id) : action ? vehicleScreen(action) : carScreen();
     }
     if (area === "charger") {
       return action === "add" ? chargerForm(null) : action === "edit" ? chargerForm(id) : chargerScreen();
@@ -3007,15 +3102,15 @@
 
   function markTab(path) {
     const area = path.split("/")[0];
-    const tab = area === "quotes" ? "drives" : area === "key" || area === "install" ? "backup" : ["quote", "track", "drives", "backup"].includes(area) ? area : "costs";
+    const tab = area === "quotes" ? "drives" : area === "key" || area === "install" ? "backup" : ["quote", "track", "drives", "backup"].includes(area) ? area : "garage";
     for (const link of tabs) {
       if (link.dataset.tab === tab) {
         link.setAttribute("aria-current", "page");
       } else {
         link.removeAttribute("aria-current");
       }
-      if (tab === "costs" && link.dataset.tab === "costs") {
-        link.href = `#/${path || "car"}`; // the tab brings you back to this question
+      if (tab === "garage" && link.dataset.tab === "garage") {
+        link.href = `#/${path || "car"}`; // the tab brings you back to where you were in it
       }
     }
     liveDot.hidden = Drives.status().state !== "recording";
