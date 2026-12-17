@@ -13,7 +13,7 @@
 <rect x="30" y="104" width="36" height="36" rx="7.92" fill="#0f6b53"/>
 <rect x="37.2" y="111.2" width="21.599999999999998" height="21.599999999999998" rx="3.96" fill="none" stroke="#fff" stroke-width="2.16"/>
 <rect x="40.8" y="121.28" width="14.4" height="2.16" fill="#f0c040"/>
-<text x="76" y="119" class="t b">PHEV Trip Planner</text><text x="76" y="134" class="s">yangchiehchi.github.io</text>
+<text x="76" y="119" class="t b">Trip Tracker</text><text x="76" y="134" class="s">yangchiehchi.github.io</text>
 <circle cx="52" cy="176" r="20" fill="#0a84ff"/><circle cx="104" cy="176" r="20" fill="#34c759"/><circle cx="156" cy="176" r="20" fill="#5ac8fa"/><circle cx="208" cy="176" r="20" fill="#ff9500"/><circle cx="260" cy="176" r="20" fill="#c7c7cc"/>
 <rect x="26" y="212" width="248" height="158" rx="16" fill="#fff"/>
 <text x="40" y="238" class="t">Copy</text><rect x="40" y="250" width="234" height="1" fill="#e5e5ea"/>

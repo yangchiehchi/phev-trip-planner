@@ -5,6 +5,7 @@ ev_gas_configs/
 
 # exported data, which includes where you drove
 charge-or-gas-backup*.json
+trip-tracker-backup*.json
 phev-trip-planner-backup*.json
 
 # keys never belong in this public repo

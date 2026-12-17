@@ -1,6 +1,6 @@
 {
-  "name": "PHEV Trip Planner",
-  "short_name": "Trip Planner",
+  "name": "Trip Tracker",
+  "short_name": "Trip Tracker",
   "description": "Plan and track trips in a plug-in hybrid, and see what they cost.",
   "start_url": "./",
   "scope": ".",

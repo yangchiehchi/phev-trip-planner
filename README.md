@@ -1,6 +1,6 @@
-# PHEV Trip Planner
+# Trip Tracker
 
-Live page: https://yangchiehchi.github.io/phev-trip-planner/
+Live page: https://yangchiehchi.github.io/trip-tracker/
 
 This repository includes the original Bash calculator and a static PWA version that can be hosted on GitHub Pages.
 

@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.8.1";
+  const APP_VERSION = "2.9.0";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -1020,7 +1020,7 @@
       const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
         .map((n) => String(n).padStart(2, "0")).join("-");
       const url = URL.createObjectURL(new Blob([backupText()], { type: "application/json" }));
-      const link = h("a", { href: url, download: `phev-trip-planner-backup-${stamp}.json` });
+      const link = h("a", { href: url, download: `trip-tracker-backup-${stamp}.json` });
       document.body.append(link);
       link.click();
       link.remove();
@@ -1136,7 +1136,7 @@
   function aboutGroup() {
     const update = updateRow();
     return group({ header: "About", footer: [[update.note]] },
-        h("div", { class: "row" }, h("span", {}, "Name"), h("span", { class: "value" }, "PHEV Trip Planner")),
+        h("div", { class: "row" }, h("span", {}, "Name"), h("span", { class: "value" }, "Trip Tracker")),
         h("div", { class: "row" }, h("span", {}, "Version"), h("span", { class: "value" }, APP_VERSION)),
         update.row,
         installed()
@@ -3039,7 +3039,7 @@
     return [
       backLink(cameFrom, "Back"),
       title("Install the app"),
-      h("p", { class: "subtitle" }, "Add PHEV Trip Planner to your Home Screen. It opens full screen like any other app, and works without a connection."),
+      h("p", { class: "subtitle" }, "Add Trip Tracker to your Home Screen. It opens full screen like any other app, and works without a connection."),
       installed() ? noticeCard({ role: "status" }, "It’s installed: you opened it from your Home Screen.") : null,
       installPrompt
         ? h("div", { class: "actions install-now" }, h("button", { type: "button", onclick: async () => {

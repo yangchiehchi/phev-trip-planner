@@ -13,7 +13,7 @@
 <rect x="40" y="120" width="58" height="58" rx="12.76" fill="#0f6b53"/>
 <rect x="51.6" y="131.6" width="34.8" height="34.8" rx="6.38" fill="none" stroke="#fff" stroke-width="3.48"/>
 <rect x="57.4" y="147.84" width="23.200000000000003" height="3.48" fill="#f0c040"/>
-<text x="112" y="142" class="t">Trip Planner</text><rect x="112" y="152" width="148" height="1" fill="#e5e5ea"/>
+<text x="112" y="142" class="t">Trip Tracker</text><rect x="112" y="152" width="148" height="1" fill="#e5e5ea"/>
 <text x="112" y="172" class="s">yangchiehchi.github.io</text>
 <rect x="26" y="210" width="248" height="46" rx="16" fill="#fff"/>
 <text x="40" y="238" class="t">Open as Web App</text>
