@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.8.0";
+  const APP_VERSION = "2.8.1";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "evGas.garage.v1";
@@ -1963,7 +1963,10 @@
       backLink(page, drive.quote ? "Quote" : "Drive"),
       title(drive.quote ? "Change this quote" : "What did this drive cost?"),
       canEstimate()
-        ? tripForm({ trip, battery: trip?.battery, submit: "Save", remember: !drive.route, readings: !drive.quote, onsave: async (changed) => {
+        // A quote asks for both levels on the whole dial too, though only the battery
+        // changes its estimate.
+        ? tripForm({ trip, battery: trip?.battery, fuel: drive.quote ? trip?.fuel_start ?? usualFuel() : null,
+          submit: "Save", remember: !drive.route, readings: !drive.quote, onsave: async (changed) => {
           if (drive.route) {
             drive.trip = changed; // an example: only until the page closes
             go(page);
@@ -2221,7 +2224,7 @@
 
   // ---------------------------------------------------------------- Quotes
 
-  const lastQuote = { from: "", to: "", battery: null }; // what was entered, for this visit
+  const lastQuote = { from: "", to: "", battery: null, fuel: null }; // what was entered, for this visit
 
   function quoteScreen() {
     const status = h("div", { class: "signal", role: "status" });
@@ -2234,10 +2237,12 @@
             { key: "from", label: "From", hint: "An address or place, with the city", value: lastQuote.from },
             { key: "to", label: "To", value: lastQuote.to }
           ],
+          // Both levels on the whole dial, as for a drive. Only the battery changes the estimate.
           battery: lastQuote.battery,
+          fuel: lastQuote.fuel ?? usualFuel(),
           submit: "Get a quote",
           onsave: async (trip, { from, to, battery }) => {
-            Object.assign(lastQuote, { from, to, battery });
+            Object.assign(lastQuote, { from, to, battery, fuel: trip.fuel_start ?? null });
             status.className = "signal";
             status.textContent = "Working out your route…";
             try {
@@ -2329,7 +2334,7 @@
       ferry ? h("p", { class: "hint" }, `Includes a ${distanceText(ferry)} ferry crossing. The fare isn’t in the price.`) : null,
       costBlock(item),
       group({ header: "Places", footer: [["Wrong place? ", h("a", { href: "#/quote", onclick: () => {
-        Object.assign(lastQuote, { from: item.quote.from, to: item.quote.to, battery: item.trip.battery });
+        Object.assign(lastQuote, { from: item.quote.from, to: item.quote.to, battery: item.trip.battery, fuel: item.trip.fuel_start ?? null });
       } }, "Ask again"), " with a fuller address."]] },
         h("dl", { class: "place" },
           h("div", { class: "row" }, h("dt", {}, "From"), h("dd", {}, answer.start.address)),
