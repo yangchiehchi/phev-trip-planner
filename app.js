@@ -5,7 +5,7 @@
 
   // Shown under Settings > About. Raise it with each change to the live page. Keep it
   // on one line like this: Settings finds the live version by reading it from app.js.
-  const APP_VERSION = "2.11.0";
+  const APP_VERSION = "2.11.1";
 
   const DEFAULTS_PATH = "ev_gas_defaults.conf?v=2";
   const GARAGE_KEY = "tripTracker.garage.v1";
@@ -356,7 +356,11 @@
 
   // ---------------------------------------------------------------- Formatting
 
-  const money = (value) => `$${value.toFixed(2)}`;
+  // The minus goes before the dollar sign: -$1.93. A value that rounds to 0 has none.
+  const money = (value) => {
+    const digits = Math.abs(value).toFixed(2);
+    return value < 0 && digits !== "0.00" ? `-$${digits}` : `$${digits}`;
+  };
   const plain = (value) => String(Number(value.toFixed(4)));
   // A gauge level, to a tenth of a percent: 90%, 90.5%.
   const percentText = (value) => `${plain(Math.round(value * 10) / 10)}%`;
